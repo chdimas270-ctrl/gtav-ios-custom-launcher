@@ -1,0 +1,58 @@
+name: Build iOS Custom Launcher & IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_ipa_url:
+        description: "Opsional: URL download langsung GTA5_final_fix.ipa (kosongkan jika hanya ingin build CustomLauncher.dylib lalu repack di Windows)"
+        required: false
+        default: ""
+      app_name:
+        description: "Nama aplikasi di layar utama iPhone"
+        required: false
+        default: "GTA V Custom"
+      bundle_id:
+        description: "Bundle ID iOS (misal com.custom.gtav.launcher)"
+        required: false
+        default: "com.custom.gtav.launcher"
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build CustomLauncher.dylib (ARM64 iOS 15+)
+        run: |
+          chmod +x scripts/build-and-repack-ipa.sh
+          ./scripts/build-and-repack-ipa.sh
+
+      - name: Upload CustomLauncher.dylib artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CustomLauncher-ios-arm64-dylib
+          path: build/CustomLauncher.dylib
+
+      - name: Download base engine IPA & Repack full unsigned IPA
+        if: ${{ inputs.base_ipa_url != '' }}
+        env:
+          BASE_IPA_URL: ${{ inputs.base_ipa_url }}
+          APP_NAME: ${{ inputs.app_name }}
+          BUNDLE_ID: ${{ inputs.bundle_id }}
+        run: |
+          mkdir -p build
+          echo "Downloading base IPA..."
+          curl -fL --retry 3 -o build/base.ipa "${BASE_IPA_URL}"
+          ./scripts/build-and-repack-ipa.sh \
+            "build/base.ipa" \
+            "build/CustomGTAV-Launcher-unsigned.ipa" \
+            "${APP_NAME}" \
+            "${BUNDLE_ID}"
+
+      - name: Upload full unsigned IPA artifact
+        if: ${{ inputs.base_ipa_url != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: CustomGTAV-Launcher-unsigned-ipa
+          path: build/CustomGTAV-Launcher-unsigned.ipa

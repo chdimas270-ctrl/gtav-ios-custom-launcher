@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>FiveM-Style RP NUI</title>
+<style>
+  :root {
+    --bg-glass: rgba(11, 15, 23, 0.84);
+    --border-glass: rgba(255, 255, 255, 0.12);
+    --accent: #22d3ee;
+    --accent-green: #10b981;
+    --accent-amber: #f59e0b;
+    --accent-red: #ef4444;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent; color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+    overflow: hidden;
+  }
+
+  /* Loading Screen (FiveM style) */
+  #loading-screen {
+    position: fixed; inset: 0; z-index: 50;
+    background: radial-gradient(circle at 20% 20%, rgba(34,211,238,0.22), transparent 45%),
+                linear-gradient(135deg, #070b12 0%, #0f172a 60%, #090d16 100%);
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: 28px 36px; transition: opacity 0.35s ease;
+  }
+  #loading-screen.hidden { opacity: 0; pointer-events: none; }
+  .brand-row { display: flex; justify-content: space-between; align-items: center; }
+  .brand-title { font-size: 28px; font-weight: 800; letter-spacing: 1px; }
+  .brand-pill {
+    font-size: 12px; font-weight: 700; padding: 6px 12px; border-radius: 999px;
+    background: rgba(34,211,238,0.16); border: 1px solid rgba(34,211,238,0.45); color: var(--accent);
+  }
+  .loading-center { max-width: 540px; }
+  .loading-subtitle { color: var(--muted); font-size: 14px; margin-top: 6px; line-height: 1.5; }
+  .progress-wrap { margin-top: 18px; background: rgba(255,255,255,0.08); height: 8px; border-radius: 99px; overflow: hidden; }
+  .progress-bar { height: 100%; width: 30%; background: linear-gradient(90deg, var(--accent), var(--accent-green)); transition: width 0.3s ease; }
+  .loading-footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+  .meta-line { font-size: 12px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, monospace; }
+  .btn {
+    border: 0; border-radius: 10px; padding: 10px 18px; font-size: 14px; font-weight: 700;
+    color: #fff; cursor: pointer; background: var(--accent-green);
+  }
+  .btn.secondary { background: rgba(255,255,255,0.12); }
+  .btn.danger { background: var(--accent-red); }
+
+  /* Persistent FiveM-style HUD */
+  #hud {
+    position: fixed; inset: 0; pointer-events: none; z-index: 10;
+    padding: 12px 16px;
+  }
+  .hud-top-left {
+    position: absolute; top: 12px; left: 16px;
+    background: var(--bg-glass); border: 1px solid var(--border-glass);
+    border-radius: 10px; padding: 8px 12px; backdrop-filter: blur(10px);
+    display: flex; gap: 12px; align-items: center; font-size: 12px;
+  }
+  .hud-city { font-weight: 800; color: var(--accent); }
+  .hud-money { color: var(--accent-green); font-weight: 700; }
+  .hud-bottom-left {
+    position: absolute; bottom: 14px; left: 16px;
+    display: flex; gap: 8px; align-items: center;
+  }
+  .stat-chip {
+    background: var(--bg-glass); border: 1px solid var(--border-glass);
+    border-radius: 8px; padding: 6px 10px; font-size: 11px; font-weight: 700;
+    backdrop-filter: blur(8px);
+  }
+
+  /* Interactive FiveM RP Menu Modal */
+  #rp-menu {
+    position: fixed; inset: 0; z-index: 40;
+    background: rgba(5, 8, 15, 0.65); backdrop-filter: blur(8px);
+    display: none; align-items: center; justify-content: center; padding: 20px;
+  }
+  #rp-menu.open { display: flex; }
+  .menu-panel {
+    width: min(680px, 94vw); max-height: 86vh; overflow: auto;
+    background: rgba(15, 23, 42, 0.94); border: 1px solid var(--border-glass);
+    border-radius: 16px; padding: 20px;
+  }
+  .menu-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+  .tab {
+    padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 700;
+    background: rgba(255,255,255,0.08); color: var(--muted); border: 0; cursor: pointer;
+  }
+  .tab.active { background: var(--accent); color: #06121c; }
+  .tab-body { display: none; }
+  .tab-body.active { display: block; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .card {
+    background: rgba(255,255,255,0.05); border: 1px solid var(--border-glass);
+    border-radius: 10px; padding: 12px; font-size: 13px;
+  }
+  .card-label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+  .card-val { font-size: 15px; font-weight: 700; margin-top: 4px; }
+</style>
+</head>
+<body>
+
+  <!-- FiveM-Style Loading Screen -->
+  <div id="loading-screen">
+    <div class="brand-row">
+      <div class="brand-title" id="load-server-name">NEOCITY RP</div>
+      <div class="brand-pill">FIVEM-STYLE NUI (iOS METAL)</div>
+    </div>
+    <div class="loading-center">
+      <div style="font-size:18px;font-weight:700" id="load-status">Memuat RAGE Engine & ScriptHookV .NET 8...</div>
+      <div class="loading-subtitle">
+        Overlay NUI berjalan di atas engine GTA V ARM64 native. Sentuh tombol di bawah saat game selesai masuk agar kontrol gameplay aktif penuh.
+      </div>
+      <div class="progress-wrap"><div class="progress-bar" id="load-bar"></div></div>
+    </div>
+    <div class="loading-footer">
+      <div class="meta-line" id="load-meta">Relay: - | Character: -</div>
+      <button class="btn" onclick="dismissLoading()">Masuk Kota (Hide Loading)</button>
+    </div>
+  </div>
+
+  <!-- Transparent FiveM-Style HUD -->
+  <div id="hud">
+    <div class="hud-top-left">
+      <span class="hud-city" id="hud-city">NEOCITY RP</span>
+      <span id="hud-char">Warga Baru</span>
+      <span class="hud-money" id="hud-cash">$5,000</span>
+    </div>
+    <div class="hud-bottom-left">
+      <div class="stat-chip" style="color:#34d399">HP 100%</div>
+      <div class="stat-chip" style="color:#60a5fa">ARMOR 50%</div>
+      <div class="stat-chip" style="color:#fbbf24" id="hud-voice">VOICE: NORMAL</div>
+    </div>
+  </div>
+
+  <!-- Interactive FiveM-Style RP Menu -->
+  <div id="rp-menu">
+    <div class="menu-panel">
+      <div class="menu-header">
+        <div>
+          <div style="font-size:18px;font-weight:800" id="menu-title">NEOCITY RP — MENU WARGA</div>
+          <div style="font-size:12px;color:var(--muted)" id="menu-relay">Dedicated RP Relay</div>
+        </div>
+        <button class="btn secondary" onclick="closeMenu()">Tutup (Resume Game)</button>
+      </div>
+
+      <div class="tabs">
+        <button class="tab active" onclick="switchTab('status', this)">Karakter</button>
+        <button class="tab" onclick="switchTab('inventory', this)">Inventory</button>
+        <button class="tab" onclick="switchTab('radio', this)">Radio & Voice</button>
+        <button class="tab" onclick="switchTab('pause', this)">Sesi</button>
+      </div>
+
+      <div id="tab-status" class="tab-body active">
+        <div class="grid">
+          <div class="card"><div class="card-label">Nama Warga</div><div class="card-val" id="stat-char">-</div></div>
+          <div class="card"><div class="card-label">Pekerjaan</div><div class="card-val">Warga Sipil</div></div>
+          <div class="card"><div class="card-label">Tunai</div><div class="card-val" style="color:#34d399">$5,000</div></div>
+          <div class="card"><div class="card-label">ScriptHook Mods</div><div class="card-val" id="stat-mods">0</div></div>
+        </div>
+      </div>
+
+      <div id="tab-inventory" class="tab-body">
+        <div class="grid">
+          <div class="card"><div class="card-label">Slot 1</div><div class="card-val">Smartphone (1x)</div></div>
+          <div class="card"><div class="card-label">Slot 2</div><div class="card-val">KTP Warga (1x)</div></div>
+          <div class="card"><div class="card-label">Slot 3</div><div class="card-val">Air Mineral (3x)</div></div>
+          <div class="card"><div class="card-label">Slot 4</div><div class="card-val">Radio HT (1x)</div></div>
+        </div>
+      </div>
+
+      <div id="tab-radio" class="tab-body">
+        <div class="grid">
+          <div class="card"><div class="card-label">Jarak Suara</div><div class="card-val" id="voice-mode-val">Normal (15m)</div></div>
+          <div class="card"><div class="card-label">Frekuensi Radio</div><div class="card-val">104.5 MHz</div></div>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn secondary" onclick="setVoice('WHISPER (5m)')">Bisik</button>
+          <button class="btn secondary" onclick="setVoice('NORMAL (15m)')">Normal</button>
+          <button class="btn secondary" onclick="setVoice('SHOUT (35m)')">Teriak</button>
+        </div>
+      </div>
+
+      <div id="tab-pause" class="tab-body">
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <button class="btn secondary" onclick="closeMenu()">Kembali ke Game</button>
+          <button class="btn danger" onclick="disconnectSession()">Lepas NUI Overlay</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  function postNative(action, payload) {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rpNui) {
+      window.webkit.messageHandlers.rpNui.postMessage(Object.assign({ action: action }, payload || {}));
+    }
+  }
+
+  let progress = 25;
+  const bar = document.getElementById('load-bar');
+  const timer = setInterval(() => {
+    progress = Math.min(98, progress + 12);
+    bar.style.width = progress + '%';
+    if (progress >= 98) clearInterval(timer);
+  }, 600);
+
+  function dismissLoading() {
+    document.getElementById('loading-screen').classList.add('hidden');
+    postNative('dismissLoading');
+  }
+
+  function closeMenu() {
+    document.getElementById('rp-menu').classList.remove('open');
+    postNative('setFocus', { focused: false });
+  }
+
+  function switchTab(id, btn) {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.tab-body').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + id).classList.add('active');
+  }
+
+  function setVoice(label) {
+    document.getElementById('hud-voice').textContent = 'VOICE: ' + label;
+    document.getElementById('voice-mode-val').textContent = label;
+  }
+
+  function disconnectSession() {
+    postNative('disconnect');
+  }
+
+  window.addEventListener('message', (ev) => {
+    const msg = ev.data || {};
+    if (msg.type === 'initSession' && msg.config) {
+      const c = msg.config;
+      const srv = c.serverName || 'NEOCITY RP';
+      const chr = c.characterName || 'Warga Baru';
+      const relay = c.relay || 'Local / Standalone';
+      document.getElementById('load-server-name').textContent = srv;
+      document.getElementById('hud-city').textContent = srv;
+      document.getElementById('menu-title').textContent = srv + ' — MENU WARGA';
+      document.getElementById('menu-relay').textContent = 'Relay: ' + relay;
+      document.getElementById('hud-char').textContent = chr;
+      document.getElementById('stat-char').textContent = chr;
+      document.getElementById('stat-mods').textContent = String(c.scriptMods || 0);
+      document.getElementById('load-meta').textContent = 'Relay: ' + relay + ' | Character: ' + chr;
+    } else if (msg.type === 'toggleMenu') {
+      const menu = document.getElementById('rp-menu');
+      if (msg.open) {
+        document.getElementById('loading-screen').classList.add('hidden');
+        menu.classList.add('open');
+      } else {
+        menu.classList.remove('open');
+      }
+    }
+  });
+
+  postNative('getConfig');
+</script>
+</body>
+</html>
