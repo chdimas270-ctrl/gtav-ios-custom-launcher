@@ -2,10 +2,10 @@ param(
     [Parameter(Mandatory=$true)]
     [string]$DylibPath,
 
-    [string]$BaseIpa = "J:\GTA 5 RP\5IVEIND-RP-V1-c46c340-unsigned.ipa",
-    [string]$OutputIpa = "J:\GTA 5 RP\ios-custom-launcher\build\CustomGTAV-Launcher-unsigned.ipa",
-    [string]$AppName = "GTA V Custom",
-    [string]$BundleId = "com.custom.gtav.launcher"
+    [string]$BaseIpa = "J:\GTA 5 RP\GTA5_final_fix.ipa",
+    [string]$OutputIpa = "J:\GTA 5 RP\ios-custom-launcher\build\NEOCITY-RP-Launcher-unsigned.ipa",
+    [string]$AppName = "NEOCITY RP",
+    [string]$BundleId = "com.neocity.rp.launcher"
 )
 
 $ErrorActionPreference = "Stop"

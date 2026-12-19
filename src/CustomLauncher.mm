@@ -1,8 +1,7 @@
 // CustomLauncher.mm
-// Custom iOS Launcher + FiveM-Style WKWebView NUI Overlay for the existing ARM64 GTA V iOS engine
-// (RAGE + DXMT/WineMetal + libgtacompat.dylib + ScriptHookV.dylib).
-// Hooks -[MPLauncherViewController initWithPlay:host:] to provide Story, Online (Host/Community),
-// and Roleplay (FiveM-Style NUI + Dedicated RP Relay) modes while loading local GTAV .rpf files.
+// Standalone Landscape iOS Roleplay Launcher + FiveM-Style WKWebView NUI Overlay
+// Built on the native ARM64 GTA V iOS engine (RAGE + DXMT/WineMetal + libgtacompat.dylib + ScriptHookV.dylib)
+// Connects directly to your own NEOCITY RP backend API & UDP 7788 Multiplayer Relay.
 
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
@@ -18,16 +17,15 @@ static const void *kGTACustomShownKey = &kGTACustomShownKey;
 
 typedef void (^GTAPlayBlock)(void);
 
-typedef NS_ENUM(NSInteger, GTALaunchMode) {
-    GTALaunchModeStory = 0,
-    GTALaunchModeOnline = 1,
-    GTALaunchModeRoleplay = 2
+typedef NS_ENUM(NSInteger, GTALaunchTab) {
+    GTALaunchTabStory = 0,
+    GTALaunchTabOnline = 1,
+    GTALaunchTabRoleplay = 2
 };
 
-#pragma mark - Game File Scanner Model
+#pragma mark - Game File Scanner
 
 @interface GTAGameScanResult : NSObject
-@property (nonatomic, copy) NSString *gameDirPath;
 @property (nonatomic, assign) BOOL hasCommonRpf;
 @property (nonatomic, assign) BOOL hasUpdateRpf;
 @property (nonatomic, assign) BOOL hasUpdate2Rpf;
@@ -56,11 +54,9 @@ static NSString *GTACommandlinePath(void) {
 
 static NSString *GTAFormatBytes(unsigned long long bytes) {
     double gb = (double)bytes / (1024.0 * 1024.0 * 1024.0);
-    if (gb >= 1.0) {
-        return [NSString stringWithFormat:@"%.2f GB", gb];
-    }
+    if (gb >= 1.0) return [NSString stringWithFormat:@"%.1f GB", gb];
     double mb = (double)bytes / (1024.0 * 1024.0);
-    return [NSString stringWithFormat:@"%.1f MB", mb];
+    return [NSString stringWithFormat:@"%.0f MB", mb];
 }
 
 static GTAGameScanResult *GTAScanGameDirectory(void) {
@@ -69,7 +65,6 @@ static GTAGameScanResult *GTAScanGameDirectory(void) {
     [fm createDirectoryAtPath:gameDir withIntermediateDirectories:YES attributes:nil error:nil];
 
     GTAGameScanResult *res = [[GTAGameScanResult alloc] init];
-    res.gameDirPath = gameDir;
     res.hasCommonRpf = [fm fileExistsAtPath:[gameDir stringByAppendingPathComponent:@"common.rpf"]];
     res.hasUpdateRpf = [fm fileExistsAtPath:[gameDir stringByAppendingPathComponent:@"update/update.rpf"]];
     res.hasUpdate2Rpf = [fm fileExistsAtPath:[gameDir stringByAppendingPathComponent:@"update/update2.rpf"]];
@@ -77,47 +72,36 @@ static GTAGameScanResult *GTAScanGameDirectory(void) {
     NSInteger x64Count = 0;
     for (char c = 'a'; c <= 'w'; c++) {
         NSString *name = [NSString stringWithFormat:@"x64%c.rpf", c];
-        if ([fm fileExistsAtPath:[gameDir stringByAppendingPathComponent:name]]) {
-            x64Count++;
-        }
+        if ([fm fileExistsAtPath:[gameDir stringByAppendingPathComponent:name]]) x64Count++;
     }
     res.x64ArchiveCount = x64Count;
 
-    NSString *scriptsDir = [gameDir stringByAppendingPathComponent:@"scripts"];
-    NSArray<NSString *> *scriptItems = [fm contentsOfDirectoryAtPath:scriptsDir error:nil];
+    NSArray<NSString *> *scripts = [fm contentsOfDirectoryAtPath:[gameDir stringByAppendingPathComponent:@"scripts"] error:nil];
     NSInteger sCount = 0;
-    for (NSString *item in scriptItems) {
+    for (NSString *item in scripts) {
         NSString *ext = item.pathExtension.lowercaseString;
-        if ([ext isEqualToString:@"dll"] || [ext isEqualToString:@"asi"]) {
-            sCount++;
-        }
+        if ([ext isEqualToString:@"dll"] || [ext isEqualToString:@"asi"]) sCount++;
     }
     res.scriptModCount = sCount;
+    res.dlcModCount = (NSInteger)[fm contentsOfDirectoryAtPath:[gameDir stringByAppendingPathComponent:@"mods"] error:nil].count;
 
-    NSString *modsDir = [gameDir stringByAppendingPathComponent:@"mods"];
-    NSArray<NSString *> *modItems = [fm contentsOfDirectoryAtPath:modsDir error:nil];
-    res.dlcModCount = (NSInteger)modItems.count;
-
-    NSString *cmdline = [NSString stringWithContentsOfFile:GTACommandlinePath()
-                                                  encoding:NSUTF8StringEncoding
-                                                     error:nil];
+    NSString *cmdline = [NSString stringWithContentsOfFile:GTACommandlinePath() encoding:NSUTF8StringEncoding error:nil];
     if (cmdline && [cmdline rangeOfString:@"-multiSample" options:NSCaseInsensitiveSearch].location != NSNotFound) {
         res.hasUnsafeMultisample = YES;
     }
 
     unsigned long long total = 0;
-    NSURL *dirURL = [NSURL fileURLWithPath:gameDir];
-    NSDirectoryEnumerator<NSURL *> *enumerator = [fm enumeratorAtURL:dirURL
-                                          includingPropertiesForKeys:@[NSURLFileSizeKey, NSURLIsRegularFileKey]
-                                                             options:NSDirectoryEnumerationSkipsHiddenFiles
-                                                        errorHandler:nil];
-    for (NSURL *fileURL in enumerator) {
+    NSDirectoryEnumerator<NSURL *> *en = [fm enumeratorAtURL:[NSURL fileURLWithPath:gameDir]
+                                  includingPropertiesForKeys:@[NSURLFileSizeKey, NSURLIsRegularFileKey]
+                                                     options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                errorHandler:nil];
+    for (NSURL *u in en) {
         NSNumber *isFile = nil;
-        [fileURL getResourceValue:&isFile forKey:NSURLIsRegularFileKey error:nil];
+        [u getResourceValue:&isFile forKey:NSURLIsRegularFileKey error:nil];
         if (isFile.boolValue) {
-            NSNumber *size = nil;
-            [fileURL getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
-            total += size.unsignedLongLongValue;
+            NSNumber *sz = nil;
+            [u getResourceValue:&sz forKey:NSURLFileSizeKey error:nil];
+            total += sz.unsignedLongLongValue;
         }
     }
     res.totalBytes = total;
@@ -135,18 +119,15 @@ static GTAGameScanResult *GTAScanGameDirectory(void) {
 @implementation GTAPassthroughOverlayView
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    // Always allow tapping the floating RP Menu toggle button
     if (self.toggleButton && !self.toggleButton.hidden) {
         CGPoint btnPoint = [self convertPoint:point toView:self.toggleButton];
         if ([self.toggleButton pointInside:btnPoint withEvent:event]) {
             return self.toggleButton;
         }
     }
-    // When FiveM NUI focus is active (loading screen, phone, inventory, pause), route touches to WKWebView
     if (self.nuiFocused && self.webView && !self.webView.hidden) {
         return [super hitTest:point withEvent:event];
     }
-    // Otherwise pass touches directly through to the GTA V Metal viewport below
     return nil;
 }
 
@@ -182,7 +163,7 @@ static GTAGameScanResult *GTAScanGameDirectory(void) {
     GTAPassthroughOverlayView *container = [[GTAPassthroughOverlayView alloc] initWithFrame:window.bounds];
     container.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     container.backgroundColor = [UIColor clearColor];
-    container.nuiFocused = YES; // Start focused for FiveM-style loading screen
+    container.nuiFocused = YES;
 
     WKWebViewConfiguration *wkCfg = [[WKWebViewConfiguration alloc] init];
     wkCfg.allowsInlineMediaPlayback = YES;
@@ -199,25 +180,24 @@ static GTAGameScanResult *GTAScanGameDirectory(void) {
     wv.navigationDelegate = self;
     [container addSubview:wv];
 
-    // Compact floating RP Menu button (top-right) so user can toggle FiveM NUI Phone/Inventory/Pause anytime
     UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
-    [btn setTitle:@"RP NUI" forState:UIControlStateNormal];
+    [btn setTitle:@"MENU RP" forState:UIControlStateNormal];
     [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    btn.titleLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightBold];
-    btn.backgroundColor = [UIColor colorWithRed:0.08 green:0.10 blue:0.14 alpha:0.82];
+    btn.titleLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightBold];
+    btn.backgroundColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.12 alpha:0.84];
     btn.layer.cornerRadius = 8.0;
     btn.layer.borderWidth = 1.0;
-    btn.layer.borderColor = [UIColor colorWithRed:0.25 green:0.75 blue:1.0 alpha:0.65].CGColor;
+    btn.layer.borderColor = [UIColor colorWithRed:0.92 green:0.22 blue:0.26 alpha:0.8].CGColor;
     btn.translatesAutoresizingMaskIntoConstraints = NO;
     [btn addTarget:self action:@selector(toggleNuiMenuTapped) forControlEvents:UIControlEventTouchUpInside];
     [container addSubview:btn];
 
     UILayoutGuide *safe = container.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [btn.topAnchor constraintEqualToAnchor:safe.topAnchor constant:10.0],
-        [btn.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-12.0],
-        [btn.widthAnchor constraintEqualToConstant:68.0],
-        [btn.heightAnchor constraintEqualToConstant:30.0]
+        [btn.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8.0],
+        [btn.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [btn.widthAnchor constraintEqualToConstant:86.0],
+        [btn.heightAnchor constraintEqualToConstant:28.0]
     ]];
 
     container.webView = wv;
@@ -227,7 +207,6 @@ static GTAGameScanResult *GTAScanGameDirectory(void) {
     self.toggleButton = btn;
     [window addSubview:container];
 
-    // Load custom remote NUI URL if provided, otherwise bundled Payload/GTAV.app/custom-nui/index.html
     NSString *customUrlStr = config[@"nuiUrl"];
     if (customUrlStr.length > 0 && ([customUrlStr hasPrefix:@"http://"] || [customUrlStr hasPrefix:@"https://"])) {
         NSURL *remoteURL = [NSURL URLWithString:customUrlStr];
@@ -243,10 +222,6 @@ static GTAGameScanResult *GTAScanGameDirectory(void) {
         [wv loadFileURL:[NSURL fileURLWithPath:indexPath]
 allowingReadAccessToURL:[NSURL fileURLWithPath:nuiDir]];
     } else {
-        NSString *fallback = @"<html><body style='margin:0;background:transparent;color:#fff;font-family:-apple-system'>"
-                              "<div style='position:fixed;top:12px;left:12px;background:rgba(10,14,22,0.8);padding:8px 12px;border-radius:8px;font-size:12px'>"
-                              "RP NUI Active (custom-nui/index.html missing)</div></body></html>";
-        [wv loadHTMLString:fallback baseURL:nil];
         container.nuiFocused = NO;
     }
 }
@@ -254,10 +229,7 @@ allowingReadAccessToURL:[NSURL fileURLWithPath:nuiDir]];
 - (void)toggleNuiMenuTapped {
     BOOL nextFocus = !self.overlayView.nuiFocused;
     self.overlayView.nuiFocused = nextFocus;
-    [self sendNUIMessage:@{
-        @"type": @"toggleMenu",
-        @"open": @(nextFocus)
-    }];
+    [self sendNUIMessage:@{ @"type": @"toggleMenu", @"open": @(nextFocus) }];
 }
 
 - (void)sendNUIMessage:(NSDictionary *)payload {
@@ -272,30 +244,20 @@ allowingReadAccessToURL:[NSURL fileURLWithPath:nuiDir]];
 }
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
-    [self sendNUIMessage:@{
-        @"type": @"initSession",
-        @"config": self.sessionConfig ?: @{}
-    }];
+    [self sendNUIMessage:@{ @"type": @"initSession", @"config": self.sessionConfig ?: @{} }];
 }
 
 - (void)userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message {
-    if (![message.name isEqualToString:@"rpNui"]) return;
-    if (![message.body isKindOfClass:[NSDictionary class]]) return;
-
+    if (![message.name isEqualToString:@"rpNui"] || ![message.body isKindOfClass:[NSDictionary class]]) return;
     NSDictionary *body = (NSDictionary *)message.body;
     NSString *action = body[@"action"];
-
     if ([action isEqualToString:@"setFocus"]) {
-        BOOL focused = [body[@"focused"] boolValue];
-        self.overlayView.nuiFocused = focused;
+        self.overlayView.nuiFocused = [body[@"focused"] boolValue];
     } else if ([action isEqualToString:@"dismissLoading"]) {
         self.overlayView.nuiFocused = NO;
     } else if ([action isEqualToString:@"getConfig"]) {
-        [self sendNUIMessage:@{
-            @"type": @"initSession",
-            @"config": self.sessionConfig ?: @{}
-        }];
+        [self sendNUIMessage:@{ @"type": @"initSession", @"config": self.sessionConfig ?: @{} }];
     } else if ([action isEqualToString:@"disconnect"]) {
         [self detach];
     }
@@ -316,7 +278,7 @@ allowingReadAccessToURL:[NSURL fileURLWithPath:nuiDir]];
 
 @end
 
-#pragma mark - Custom Launcher View Controller
+#pragma mark - Standalone Landscape NEOCITY RP Launcher
 
 typedef NS_ENUM(NSInteger, GTAPickerMode) {
     GTAPickerModeGameFolder = 0,
@@ -327,41 +289,35 @@ typedef NS_ENUM(NSInteger, GTAPickerMode) {
 @property (nonatomic, copy) GTAPlayBlock onPlay;
 @property (nonatomic, weak) UIViewController *hostVC;
 @property (nonatomic, strong) GTAGameScanResult *lastScan;
+@property (nonatomic, assign) GTALaunchTab activeTab;
 @property (nonatomic, assign) GTAPickerMode pickerMode;
 
-// UI elements
-@property (nonatomic, strong) UIScrollView *scrollView;
-@property (nonatomic, strong) UIStackView *stack;
-@property (nonatomic, strong) UISegmentedControl *modeControl;
-@property (nonatomic, strong) UILabel *modeHintLabel;
-@property (nonatomic, strong) UIButton *playButton;
+// Live RP backend state
+@property (nonatomic, copy) NSString *accountDisplayName;
+@property (nonatomic, copy) NSString *accountRoleStatus;
+@property (nonatomic, copy) NSString *characterName;
+@property (nonatomic, copy) NSString *characterJob;
+@property (nonatomic, assign) NSInteger cashBalance;
+@property (nonatomic, assign) NSInteger bankBalance;
+@property (nonatomic, assign) NSInteger onlinePlayers;
+@property (nonatomic, assign) BOOL serverOnline;
 
-// Game files card
-@property (nonatomic, strong) UILabel *statusBadge;
-@property (nonatomic, strong) UILabel *filesDetailLabel;
-@property (nonatomic, strong) UIButton *fixMsaaButton;
-@property (nonatomic, strong) UIActivityIndicatorView *spinner;
+// Main Landscape UI
+@property (nonatomic, strong) CAGradientLayer *heroGradient;
+@property (nonatomic, strong) UIView *sidebarView;
+@property (nonatomic, strong) UIView *tabIndicator;
+@property (nonatomic, strong) UIButton *tabStoryBtn;
+@property (nonatomic, strong) UIButton *tabOnlineBtn;
+@property (nonatomic, strong) UIButton *tabRpBtn;
+@property (nonatomic, strong) UIButton *accountPillBtn;
 
-// Roleplay card (FiveM-Style NUI + Dedicated RP Relay)
-@property (nonatomic, strong) UIView *roleplayCard;
-@property (nonatomic, strong) UITextField *rpServerNameField;
-@property (nonatomic, strong) UITextField *rpRelayField;
-@property (nonatomic, strong) UITextField *rpPasswordField;
-@property (nonatomic, strong) UITextField *rpNuiUrlField;
-@property (nonatomic, strong) UITextField *rpCharacterField;
-@property (nonatomic, strong) UISwitch *rpNuiOverlaySwitch;
-
-// Online Host / Community card
-@property (nonatomic, strong) UIView *onlineCard;
-@property (nonatomic, strong) UITextField *serverField;
-@property (nonatomic, strong) UITextField *passwordField;
-
-// Graphics / Engine card
-@property (nonatomic, strong) UISegmentedControl *fpsControl;
-@property (nonatomic, strong) UISwitch *metalFxSwitch;
-@property (nonatomic, strong) UISwitch *fpsCounterSwitch;
-@property (nonatomic, strong) UISwitch *metalHudSwitch;
-@property (nonatomic, strong) UISwitch *scriptHookSwitch;
+@property (nonatomic, strong) UILabel *heroEmblemLabel;
+@property (nonatomic, strong) UILabel *heroTitleLabel;
+@property (nonatomic, strong) UIButton *mainPlayButton;
+@property (nonatomic, strong) UILabel *badgePillLabel;
+@property (nonatomic, strong) UILabel *statusSubtitleLabel;
+@property (nonatomic, strong) UILabel *footerBrandLabel;
+@property (nonatomic, strong) NSLayoutConstraint *indicatorTopConstraint;
 @end
 
 @implementation GTACustomLauncherViewController
@@ -371,408 +327,493 @@ typedef NS_ENUM(NSInteger, GTAPickerMode) {
     if (self) {
         _onPlay = [onPlay copy];
         _hostVC = host;
+        _activeTab = GTALaunchTabRoleplay;
+        _accountDisplayName = @"Belum Login";
+        _accountRoleStatus = @"Mode Tamu";
+        _characterName = @"Warga Baru";
+        _characterJob = @"Warga";
+        _cashBalance = 5000;
+        _bankBalance = 0;
         self.modalPresentationStyle = UIModalPresentationFullScreen;
     }
     return self;
 }
 
-- (UIStatusBarStyle)preferredStatusBarStyle {
-    return UIStatusBarStyleLightContent;
-}
-
-- (BOOL)prefersStatusBarHidden {
-    return YES;
-}
+- (BOOL)prefersStatusBarHidden { return YES; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithRed:0.06 green:0.07 blue:0.09 alpha:1.0];
-    [self buildUI];
-    [self loadSavedSettings];
-    [self updateModeUI];
+    self.view.backgroundColor = [UIColor blackColor];
+    [self ensureDefaults];
+    [self buildLandscapeUI];
+    [self selectTab:GTALaunchTabRoleplay];
     [self refreshGameFiles];
+    [self pollRoleplayServer];
 }
 
-- (UIView *)makeCardWithTitle:(NSString *)title accent:(UIColor *)accent {
-    UIView *card = [[UIView alloc] init];
-    card.backgroundColor = [UIColor colorWithRed:0.11 green:0.13 blue:0.17 alpha:1.0];
-    card.layer.cornerRadius = 14.0;
-    card.layer.borderWidth = 1.0;
-    card.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.08].CGColor;
-    card.translatesAutoresizingMaskIntoConstraints = NO;
-
-    UIStackView *inner = [[UIStackView alloc] init];
-    inner.axis = UILayoutConstraintAxisVertical;
-    inner.spacing = 10.0;
-    inner.translatesAutoresizingMaskIntoConstraints = NO;
-    inner.tag = 9001;
-    [card addSubview:inner];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [inner.topAnchor constraintEqualToAnchor:card.topAnchor constant:14.0],
-        [inner.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
-        [inner.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
-        [inner.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-14.0]
-    ]];
-
-    if (title.length > 0) {
-        UILabel *lbl = [[UILabel alloc] init];
-        lbl.text = title.uppercaseString;
-        lbl.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightBold];
-        lbl.textColor = accent ?: [UIColor colorWithRed:0.45 green:0.78 blue:1.0 alpha:1.0];
-        [inner addArrangedSubview:lbl];
-    }
-    return card;
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    self.heroGradient.frame = self.view.bounds;
 }
 
-- (UITextField *)makeTextField:(NSString *)placeholder secure:(BOOL)secure {
-    UITextField *tf = [[UITextField alloc] init];
-    tf.placeholder = placeholder;
-    tf.borderStyle = UITextBorderStyleRoundedRect;
-    tf.backgroundColor = [UIColor colorWithWhite:0.18 alpha:1.0];
-    tf.textColor = [UIColor whiteColor];
-    tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    tf.autocorrectionType = UITextAutocorrectionTypeNo;
-    tf.secureTextEntry = secure;
-    [tf addTarget:self action:@selector(settingsChanged) forControlEvents:UIControlEventEditingDidEnd];
-    return tf;
+- (void)ensureDefaults {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if (![ud stringForKey:@"nc_server_name"]) [ud setObject:@"NEOCITY RP" forKey:@"nc_server_name"];
+    if (![ud stringForKey:@"nc_api_url"]) [ud setObject:@"http://10.88.0.1:3001" forKey:@"nc_api_url"];
+    if (![ud stringForKey:@"nc_relay_addr"]) [ud setObject:@"10.88.0.1:7788" forKey:@"nc_relay_addr"];
+    if (![ud stringForKey:@"nc_relay_pass"]) [ud setObject:@"neocity-dev-pass" forKey:@"nc_relay_pass"];
+    if (![ud stringForKey:@"nc_char_name"]) [ud setObject:@"Warga Baru" forKey:@"nc_char_name"];
+    if ([ud objectForKey:@"fps"] == nil) [ud setInteger:60 forKey:@"fps"];
+    if ([ud objectForKey:@"metalfx"] == nil) [ud setBool:YES forKey:@"metalfx"];
+    if ([ud objectForKey:@"scripthook"] == nil) [ud setBool:YES forKey:@"scripthook"];
+    [ud synchronize];
+    self.characterName = [ud stringForKey:@"nc_char_name"] ?: @"Warga Baru";
 }
 
-- (UIView *)makeToggleRow:(NSString *)labelText switchOut:(UISwitch * __strong *)outSwitch action:(SEL)action {
-    UIStackView *row = [[UIStackView alloc] init];
-    row.axis = UILayoutConstraintAxisHorizontal;
-    row.alignment = UIStackViewAlignmentCenter;
-    row.spacing = 12.0;
+#pragma mark - Build Landscape Rockstar/FiveM-Style Launcher UI
 
-    UILabel *lbl = [[UILabel alloc] init];
-    lbl.text = labelText;
-    lbl.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
-    lbl.textColor = [UIColor whiteColor];
-    lbl.numberOfLines = 0;
-
-    UISwitch *sw = [[UISwitch alloc] init];
-    sw.onTintColor = [UIColor colorWithRed:0.15 green:0.72 blue:0.45 alpha:1.0];
-    [sw addTarget:self action:action forControlEvents:UIControlEventValueChanged];
-    *outSwitch = sw;
-
-    [row addArrangedSubview:lbl];
-    [row addArrangedSubview:sw];
-    return row;
-}
-
-- (UIButton *)makeButtonWithTitle:(NSString *)title color:(UIColor *)color action:(SEL)action {
+- (UIButton *)makeRailButton:(NSString *)title subtitle:(NSString *)sub action:(SEL)action {
     UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+    btn.translatesAutoresizingMaskIntoConstraints = NO;
+    btn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.06];
+    btn.layer.cornerRadius = 10.0;
     [btn setTitle:title forState:UIControlStateNormal];
     [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    btn.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
-    btn.backgroundColor = color;
-    btn.layer.cornerRadius = 10.0;
-    btn.contentEdgeInsets = UIEdgeInsetsMake(12, 16, 12, 16);
+    btn.titleLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightHeavy];
+    btn.titleLabel.numberOfLines = 2;
+    btn.titleLabel.textAlignment = NSTextAlignmentCenter;
     [btn addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [NSLayoutConstraint activateConstraints:@[
+        [btn.widthAnchor constraintEqualToConstant:48.0],
+        [btn.heightAnchor constraintEqualToConstant:44.0]
+    ]];
     return btn;
 }
 
-- (void)buildUI {
-    self.scrollView = [[UIScrollView alloc] init];
-    self.scrollView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
-    [self.view addSubview:self.scrollView];
+- (void)buildLandscapeUI {
+    // Full-bleed gradient background
+    self.heroGradient = [CAGradientLayer layer];
+    self.heroGradient.startPoint = CGPointMake(0.0, 0.0);
+    self.heroGradient.endPoint = CGPointMake(1.0, 1.0);
+    [self.view.layer insertSublayer:self.heroGradient atIndex:0];
 
-    self.stack = [[UIStackView alloc] init];
-    self.stack.axis = UILayoutConstraintAxisVertical;
-    self.stack.spacing = 16.0;
-    self.stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.scrollView addSubview:self.stack];
+    // Left vertical sidebar (like Rockstar / 5IVEIND launcher)
+    self.sidebarView = [[UIView alloc] init];
+    self.sidebarView.backgroundColor = [UIColor colorWithRed:0.04 green:0.04 blue:0.06 alpha:0.95];
+    self.sidebarView.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:self.sidebarView];
 
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [self.scrollView.topAnchor constraintEqualToAnchor:safe.topAnchor],
-        [self.scrollView.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [self.scrollView.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [self.scrollView.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
-
-        [self.stack.topAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor constant:20.0],
-        [self.stack.leadingAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.leadingAnchor constant:20.0],
-        [self.stack.trailingAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.trailingAnchor constant:-20.0],
-        [self.stack.bottomAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.bottomAnchor constant:-28.0]
+        [self.sidebarView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.sidebarView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [self.sidebarView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.sidebarView.widthAnchor constraintEqualToConstant:78.0]
     ]];
 
-    // Header
-    UILabel *titleLabel = [[UILabel alloc] init];
-    titleLabel.text = @"GTA V iOS Custom Launcher";
-    titleLabel.font = [UIFont systemFontOfSize:26.0 weight:UIFontWeightHeavy];
-    titleLabel.textColor = [UIColor whiteColor];
-    [self.stack addArrangedSubview:titleLabel];
+    // Top-left gold brand emblem
+    UILabel *railLogo = [[UILabel alloc] init];
+    railLogo.text = @"NC";
+    railLogo.textAlignment = NSTextAlignmentCenter;
+    railLogo.font = [UIFont systemFontOfSize:18.0 weight:UIFontWeightBlack];
+    railLogo.textColor = [UIColor blackColor];
+    railLogo.backgroundColor = [UIColor colorWithRed:0.98 green:0.72 blue:0.12 alpha:1.0];
+    railLogo.layer.cornerRadius = 8.0;
+    railLogo.clipsToBounds = YES;
+    railLogo.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.sidebarView addSubview:railLogo];
 
-    UILabel *subLabel = [[UILabel alloc] init];
-    subLabel.text = @"Native ARM64 RAGE Engine + DXMT/WineMetal + FiveM-Style WKWebView NUI";
-    subLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular];
-    subLabel.textColor = [UIColor colorWithWhite:0.72 alpha:1.0];
-    subLabel.numberOfLines = 0;
-    [self.stack addArrangedSubview:subLabel];
+    self.tabStoryBtn = [self makeRailButton:@"GTA\nV" subtitle:nil action:@selector(tapStory)];
+    self.tabOnlineBtn = [self makeRailButton:@"GTA\nONL" subtitle:nil action:@selector(tapOnline)];
+    self.tabRpBtn = [self makeRailButton:@"NC\nRP" subtitle:nil action:@selector(tapRoleplay)];
 
-    // Mode Selector Card
-    UIView *modeCard = [self makeCardWithTitle:@"Game Mode" accent:[UIColor colorWithRed:0.98 green:0.65 blue:0.25 alpha:1.0]];
-    UIStackView *modeInner = (UIStackView *)[modeCard viewWithTag:9001];
+    // Bottom utility icons (Files, Settings, Server)
+    UIButton *filesBtn = [self makeRailButton:@"FILE" subtitle:nil action:@selector(openFilesModal)];
+    UIButton *srvBtn = [self makeRailButton:@"SRV" subtitle:nil action:@selector(openServerModal)];
+    UIButton *cfgBtn = [self makeRailButton:@"SET" subtitle:nil action:@selector(openSettingsModal)];
 
-    self.modeControl = [[UISegmentedControl alloc] initWithItems:@[@"Story / Solo", @"Online (Host)", @"Roleplay (NUI)"]];
-    self.modeControl.selectedSegmentIndex = GTALaunchModeRoleplay;
-    [self.modeControl addTarget:self action:@selector(modeChanged) forControlEvents:UIControlEventValueChanged];
-    [modeInner addArrangedSubview:self.modeControl];
+    [self.sidebarView addSubview:self.tabStoryBtn];
+    [self.sidebarView addSubview:self.tabOnlineBtn];
+    [self.sidebarView addSubview:self.tabRpBtn];
+    [self.sidebarView addSubview:filesBtn];
+    [self.sidebarView addSubview:srvBtn];
+    [self.sidebarView addSubview:cfgBtn];
 
-    self.modeHintLabel = [[UILabel alloc] init];
-    self.modeHintLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular];
-    self.modeHintLabel.textColor = [UIColor colorWithWhite:0.78 alpha:1.0];
-    self.modeHintLabel.numberOfLines = 0;
-    [modeInner addArrangedSubview:self.modeHintLabel];
-    [self.stack addArrangedSubview:modeCard];
+    // Active indicator bar on left edge of sidebar
+    self.tabIndicator = [[UIView alloc] init];
+    self.tabIndicator.backgroundColor = [UIColor colorWithRed:0.98 green:0.72 blue:0.12 alpha:1.0];
+    self.tabIndicator.layer.cornerRadius = 2.0;
+    self.tabIndicator.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.sidebarView addSubview:self.tabIndicator];
 
-    // Primary PLAY button
-    self.playButton = [self makeButtonWithTitle:@"PLAY ROLEPLAY (FIVEM NUI)"
-                                          color:[UIColor colorWithRed:0.12 green:0.65 blue:0.38 alpha:1.0]
-                                         action:@selector(playTapped)];
-    self.playButton.titleLabel.font = [UIFont systemFontOfSize:18.0 weight:UIFontWeightBold];
-    [self.playButton.heightAnchor constraintEqualToConstant:54.0].active = YES;
-    [self.stack addArrangedSubview:self.playButton];
+    self.indicatorTopConstraint = [self.tabIndicator.centerYAnchor constraintEqualToAnchor:self.tabRpBtn.centerYAnchor];
 
-    // Roleplay Card (FiveM-Style NUI + Dedicated RP Relay)
-    self.roleplayCard = [self makeCardWithTitle:@"Roleplay Server & FiveM-Style NUI"
-                                         accent:[UIColor colorWithRed:0.35 green:0.90 blue:0.65 alpha:1.0]];
-    UIStackView *rpInner = (UIStackView *)[self.roleplayCard viewWithTag:9001];
+    [NSLayoutConstraint activateConstraints:@[
+        [railLogo.topAnchor constraintEqualToAnchor:safe.topAnchor constant:14.0],
+        [railLogo.centerXAnchor constraintEqualToAnchor:self.sidebarView.centerXAnchor],
+        [railLogo.widthAnchor constraintEqualToConstant:44.0],
+        [railLogo.heightAnchor constraintEqualToConstant:40.0],
 
-    self.rpServerNameField = [self makeTextField:@"City / Server Name (e.g. NEOCITY RP)" secure:NO];
-    self.rpRelayField = [self makeTextField:@"Dedicated RP Relay (e.g. 10.88.0.1:7788)" secure:NO];
-    self.rpPasswordField = [self makeTextField:@"Server Join Password" secure:YES];
-    self.rpNuiUrlField = [self makeTextField:@"Custom NUI URL (kosong = FiveM NUI bawaan)" secure:NO];
-    self.rpCharacterField = [self makeTextField:@"Character Name (e.g. Warga Baru)" secure:NO];
+        [self.tabStoryBtn.topAnchor constraintEqualToAnchor:railLogo.bottomAnchor constant:24.0],
+        [self.tabStoryBtn.centerXAnchor constraintEqualToAnchor:self.sidebarView.centerXAnchor],
 
-    [rpInner addArrangedSubview:self.rpServerNameField];
-    [rpInner addArrangedSubview:self.rpRelayField];
-    [rpInner addArrangedSubview:self.rpPasswordField];
-    [rpInner addArrangedSubview:self.rpNuiUrlField];
-    [rpInner addArrangedSubview:self.rpCharacterField];
+        [self.tabOnlineBtn.topAnchor constraintEqualToAnchor:self.tabStoryBtn.bottomAnchor constant:12.0],
+        [self.tabOnlineBtn.centerXAnchor constraintEqualToAnchor:self.sidebarView.centerXAnchor],
 
-    UISwitch *swNui = nil;
-    [rpInner addArrangedSubview:[self makeToggleRow:@"Enable FiveM-Style WKWebView NUI Overlay" switchOut:&swNui action:@selector(settingsChanged)]];
-    self.rpNuiOverlaySwitch = swNui;
-    [self.stack addArrangedSubview:self.roleplayCard];
+        [self.tabRpBtn.topAnchor constraintEqualToAnchor:self.tabOnlineBtn.bottomAnchor constant:12.0],
+        [self.tabRpBtn.centerXAnchor constraintEqualToAnchor:self.sidebarView.centerXAnchor],
 
-    // Online Host / Community Card
-    self.onlineCard = [self makeCardWithTitle:@"Online Host / Community Server (UDP 7788)" accent:nil];
-    UIStackView *mpInner = (UIStackView *)[self.onlineCard viewWithTag:9001];
-    self.serverField = [self makeTextField:@"Community Server IP:Port (optional)" secure:NO];
-    self.passwordField = [self makeTextField:@"Join Password (optional)" secure:YES];
-    [mpInner addArrangedSubview:self.serverField];
-    [mpInner addArrangedSubview:self.passwordField];
-    [self.stack addArrangedSubview:self.onlineCard];
+        [self.tabIndicator.leadingAnchor constraintEqualToAnchor:self.sidebarView.leadingAnchor constant:4.0],
+        [self.tabIndicator.widthAnchor constraintEqualToConstant:3.5],
+        [self.tabIndicator.heightAnchor constraintEqualToConstant:30.0],
+        self.indicatorTopConstraint,
 
-    // Game Files Card
-    UIView *filesCard = [self makeCardWithTitle:@"GTAV Game Files (Documents/GTAV)" accent:nil];
-    UIStackView *filesInner = (UIStackView *)[filesCard viewWithTag:9001];
+        [cfgBtn.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-12.0],
+        [cfgBtn.centerXAnchor constraintEqualToAnchor:self.sidebarView.centerXAnchor],
+        [srvBtn.bottomAnchor constraintEqualToAnchor:cfgBtn.topAnchor constant:-10.0],
+        [srvBtn.centerXAnchor constraintEqualToAnchor:self.sidebarView.centerXAnchor],
+        [filesBtn.bottomAnchor constraintEqualToAnchor:srvBtn.topAnchor constant:-10.0],
+        [filesBtn.centerXAnchor constraintEqualToAnchor:self.sidebarView.centerXAnchor]
+    ]];
 
+    // Top-right Account Avatar Pill
+    self.accountPillBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.accountPillBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    self.accountPillBtn.backgroundColor = [UIColor colorWithRed:0.10 green:0.11 blue:0.15 alpha:0.86];
+    self.accountPillBtn.layer.cornerRadius = 18.0;
+    self.accountPillBtn.layer.borderWidth = 1.0;
+    self.accountPillBtn.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
+    [self.accountPillBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.accountPillBtn.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightBold];
+    self.accountPillBtn.contentEdgeInsets = UIEdgeInsetsMake(8, 14, 8, 14);
+    [self.accountPillBtn setTitle:@"AKUN · Warga Baru" forState:UIControlStateNormal];
+    [self.accountPillBtn addTarget:self action:@selector(openAccountModal) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.accountPillBtn];
+
+    // Center Hero Container
+    UIStackView *heroStack = [[UIStackView alloc] init];
+    heroStack.axis = UILayoutConstraintAxisVertical;
+    heroStack.alignment = UIStackViewAlignmentCenter;
+    heroStack.spacing = 12.0;
+    heroStack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:heroStack];
+
+    self.heroEmblemLabel = [[UILabel alloc] init];
+    self.heroEmblemLabel.text = @"NEOCITY";
+    self.heroEmblemLabel.font = [UIFont systemFontOfSize:46.0 weight:UIFontWeightBlack];
+    self.heroEmblemLabel.textColor = [UIColor whiteColor];
+    [heroStack addArrangedSubview:self.heroEmblemLabel];
+
+    self.heroTitleLabel = [[UILabel alloc] init];
+    self.heroTitleLabel.text = @"ROLEPLAY INDONESIA · DEDICATED SERVER";
+    self.heroTitleLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightBold];
+    self.heroTitleLabel.textColor = [UIColor colorWithWhite:0.88 alpha:0.9];
+    [heroStack addArrangedSubview:self.heroTitleLabel];
+
+    // Big White "▶ MAIN" Button with Amber Bottom Accent (like Screenshot 1)
+    self.mainPlayButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.mainPlayButton setTitle:@"▶  MAIN" forState:UIControlStateNormal];
+    [self.mainPlayButton setTitleColor:[UIColor colorWithRed:0.06 green:0.06 blue:0.08 alpha:1.0] forState:UIControlStateNormal];
+    self.mainPlayButton.titleLabel.font = [UIFont systemFontOfSize:20.0 weight:UIFontWeightBlack];
+    self.mainPlayButton.backgroundColor = [UIColor whiteColor];
+    self.mainPlayButton.layer.cornerRadius = 10.0;
+    self.mainPlayButton.layer.shadowColor = [UIColor blackColor].CGColor;
+    self.mainPlayButton.layer.shadowOpacity = 0.35;
+    self.mainPlayButton.layer.shadowRadius = 12.0;
+    self.mainPlayButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.mainPlayButton addTarget:self action:@selector(playTapped) forControlEvents:UIControlEventTouchUpInside];
+
+    UIView *amberBar = [[UIView alloc] init];
+    amberBar.backgroundColor = [UIColor colorWithRed:0.98 green:0.68 blue:0.10 alpha:1.0];
+    amberBar.userInteractionEnabled = NO;
+    amberBar.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.mainPlayButton addSubview:amberBar];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.mainPlayButton.widthAnchor constraintEqualToConstant:260.0],
+        [self.mainPlayButton.heightAnchor constraintEqualToConstant:52.0],
+        [amberBar.leadingAnchor constraintEqualToAnchor:self.mainPlayButton.leadingAnchor],
+        [amberBar.trailingAnchor constraintEqualToAnchor:self.mainPlayButton.trailingAnchor],
+        [amberBar.bottomAnchor constraintEqualToAnchor:self.mainPlayButton.bottomAnchor],
+        [amberBar.heightAnchor constraintEqualToConstant:4.0]
+    ]];
+    [heroStack addArrangedSubview:self.mainPlayButton];
+
+    // Status row under MAIN button
     UIStackView *statusRow = [[UIStackView alloc] init];
     statusRow.axis = UILayoutConstraintAxisHorizontal;
-    statusRow.spacing = 10.0;
+    statusRow.spacing = 8.0;
     statusRow.alignment = UIStackViewAlignmentCenter;
 
-    self.statusBadge = [[UILabel alloc] init];
-    self.statusBadge.text = @"Scanning Documents/GTAV...";
-    self.statusBadge.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightBold];
-    self.statusBadge.textColor = [UIColor systemYellowColor];
+    self.badgePillLabel = [[UILabel alloc] init];
+    self.badgePillLabel.text = @" RP SERVER ";
+    self.badgePillLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightHeavy];
+    self.badgePillLabel.textColor = [UIColor whiteColor];
+    self.badgePillLabel.backgroundColor = [UIColor colorWithRed:0.68 green:0.10 blue:0.14 alpha:0.95];
+    self.badgePillLabel.layer.cornerRadius = 5.0;
+    self.badgePillLabel.clipsToBounds = YES;
 
-    self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-    self.spinner.color = [UIColor whiteColor];
-    [statusRow addArrangedSubview:self.statusBadge];
-    [statusRow addArrangedSubview:self.spinner];
-    [filesInner addArrangedSubview:statusRow];
+    self.statusSubtitleLabel = [[UILabel alloc] init];
+    self.statusSubtitleLabel.text = @"Memeriksa server & file GTAV...";
+    self.statusSubtitleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    self.statusSubtitleLabel.textColor = [UIColor whiteColor];
 
-    self.filesDetailLabel = [[UILabel alloc] init];
-    self.filesDetailLabel.font = [UIFont monospacedSystemFontOfSize:12.5 weight:UIFontWeightRegular];
-    self.filesDetailLabel.textColor = [UIColor colorWithWhite:0.85 alpha:1.0];
-    self.filesDetailLabel.numberOfLines = 0;
-    [filesInner addArrangedSubview:self.filesDetailLabel];
+    [statusRow addArrangedSubview:self.badgePillLabel];
+    [statusRow addArrangedSubview:self.statusSubtitleLabel];
+    [heroStack addArrangedSubview:statusRow];
 
-    UIStackView *fileActions = [[UIStackView alloc] init];
-    fileActions.axis = UILayoutConstraintAxisHorizontal;
-    fileActions.distribution = UIStackViewDistributionFillEqually;
-    fileActions.spacing = 10.0;
+    // Footer
+    self.footerBrandLabel = [[UILabel alloc] init];
+    self.footerBrandLabel.text = @"NEOCITY RP Custom Launcher · Native ARM64 GTA V Engine";
+    self.footerBrandLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightMedium];
+    self.footerBrandLabel.textColor = [UIColor colorWithWhite:0.82 alpha:0.75];
+    self.footerBrandLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:self.footerBrandLabel];
 
-    UIButton *importFolderBtn = [self makeButtonWithTitle:@"Import GTAV Folder"
-                                                    color:[UIColor colorWithRed:0.18 green:0.42 blue:0.82 alpha:1.0]
-                                                   action:@selector(importGameFolderTapped)];
-    UIButton *rescanBtn = [self makeButtonWithTitle:@"Rescan Files"
-                                              color:[UIColor colorWithWhite:0.24 alpha:1.0]
-                                             action:@selector(refreshGameFiles)];
-    [fileActions addArrangedSubview:importFolderBtn];
-    [fileActions addArrangedSubview:rescanBtn];
-    [filesInner addArrangedSubview:fileActions];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.accountPillBtn.topAnchor constraintEqualToAnchor:safe.topAnchor constant:14.0],
+        [self.accountPillBtn.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-18.0],
 
-    self.fixMsaaButton = [self makeButtonWithTitle:@"Remove Unsafe -multiSample from commandline.txt"
-                                             color:[UIColor systemOrangeColor]
-                                            action:@selector(fixMsaaTapped)];
-    self.fixMsaaButton.hidden = YES;
-    [filesInner addArrangedSubview:self.fixMsaaButton];
-    [self.stack addArrangedSubview:filesCard];
+        [heroStack.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor constant:39.0],
+        [heroStack.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-6.0],
 
-    // Engine & Graphics Card
-    UIView *gfxCard = [self makeCardWithTitle:@"Engine & Metal Graphics" accent:nil];
-    UIStackView *gfxInner = (UIStackView *)[gfxCard viewWithTag:9001];
-
-    UILabel *fpsLbl = [[UILabel alloc] init];
-    fpsLbl.text = @"Target FPS";
-    fpsLbl.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
-    fpsLbl.textColor = [UIColor colorWithWhite:0.85 alpha:1.0];
-    [gfxInner addArrangedSubview:fpsLbl];
-
-    self.fpsControl = [[UISegmentedControl alloc] initWithItems:@[@"30", @"45", @"60", @"120"]];
-    self.fpsControl.selectedSegmentIndex = 2;
-    [self.fpsControl addTarget:self action:@selector(settingsChanged) forControlEvents:UIControlEventValueChanged];
-    [gfxInner addArrangedSubview:self.fpsControl];
-
-    UISwitch *swMetalFx = nil, *swFps = nil, *swHud = nil, *swShv = nil;
-    [gfxInner addArrangedSubview:[self makeToggleRow:@"MetalFX Upscaling (Recommended)" switchOut:&swMetalFx action:@selector(settingsChanged)]];
-    [gfxInner addArrangedSubview:[self makeToggleRow:@"In-Game FPS Counter" switchOut:&swFps action:@selector(settingsChanged)]];
-    [gfxInner addArrangedSubview:[self makeToggleRow:@"Apple Metal Performance HUD" switchOut:&swHud action:@selector(settingsChanged)]];
-    [gfxInner addArrangedSubview:[self makeToggleRow:@"Enable ScriptHookV + .NET 8 RP Scripts" switchOut:&swShv action:@selector(settingsChanged)]];
-    self.metalFxSwitch = swMetalFx;
-    self.fpsCounterSwitch = swFps;
-    self.metalHudSwitch = swHud;
-    self.scriptHookSwitch = swShv;
-
-    UIButton *importModBtn = [self makeButtonWithTitle:@"Import Script / Mod (.dll, .asi, .rpf)"
-                                                 color:[UIColor colorWithRed:0.32 green:0.28 blue:0.65 alpha:1.0]
-                                                action:@selector(importModTapped)];
-    [gfxInner addArrangedSubview:importModBtn];
-    [self.stack addArrangedSubview:gfxCard];
-
-    // Stock Launcher Fallback
-    UIButton *stockBtn = [self makeButtonWithTitle:@"Open Original Stock Launcher (Touch Layout / Host UI)"
-                                             color:[UIColor colorWithWhite:0.20 alpha:1.0]
-                                            action:@selector(openStockLauncherTapped)];
-    [self.stack addArrangedSubview:stockBtn];
+        [self.footerBrandLabel.centerXAnchor constraintEqualToAnchor:heroStack.centerXAnchor],
+        [self.footerBrandLabel.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-10.0]
+    ]];
 }
 
-#pragma mark - Mode Switching & Settings Persistence
+#pragma mark - Tab Switching
 
-- (void)modeChanged {
-    [self updateModeUI];
-    [self settingsChanged];
-}
+- (void)tapStory { [self selectTab:GTALaunchTabStory]; }
+- (void)tapOnline { [self selectTab:GTALaunchTabOnline]; }
+- (void)tapRoleplay { [self selectTab:GTALaunchTabRoleplay]; }
 
-- (void)updateModeUI {
-    GTALaunchMode mode = (GTALaunchMode)self.modeControl.selectedSegmentIndex;
-    self.roleplayCard.hidden = (mode != GTALaunchModeRoleplay);
-    self.onlineCard.hidden = (mode != GTALaunchModeOnline);
+- (void)selectTab:(GTALaunchTab)tab {
+    self.activeTab = tab;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSString *srvName = [ud stringForKey:@"nc_server_name"] ?: @"NEOCITY RP";
 
-    if (mode == GTALaunchModeRoleplay) {
-        self.modeHintLabel.text = @"Mode Roleplay: Memuat engine GTA V ARM64 + ScriptHookV .NET 8 + overlay WKWebView NUI ala FiveM PC (Loading, HUD, Inventory, Phone, Pause) dan terhubung ke Dedicated RP Relay.";
-        [self.playButton setTitle:@"PLAY ROLEPLAY (FIVEM NUI)" forState:UIControlStateNormal];
-        self.playButton.backgroundColor = [UIColor colorWithRed:0.10 green:0.62 blue:0.46 alpha:1.0];
-    } else if (mode == GTALaunchModeOnline) {
-        self.modeHintLabel.text = @"Mode Online (Host): Menggunakan sesi P2P Host / Community Server UDP 7788 bawaan engine GTA5_final_fix.";
-        [self.playButton setTitle:@"PLAY GTA ONLINE" forState:UIControlStateNormal];
-        self.playButton.backgroundColor = [UIColor colorWithRed:0.16 green:0.46 blue:0.84 alpha:1.0];
+    UIButton *targetBtn = self.tabRpBtn;
+    if (tab == GTALaunchTabStory) {
+        targetBtn = self.tabStoryBtn;
+        self.heroGradient.colors = @[
+            (id)[UIColor colorWithRed:0.06 green:0.18 blue:0.12 alpha:1.0].CGColor,
+            (id)[UIColor colorWithRed:0.03 green:0.05 blue:0.07 alpha:1.0].CGColor
+        ];
+        self.heroEmblemLabel.text = @"GTA V";
+        self.heroTitleLabel.text = @"STORY MODE · OFFLINE SINGLEPLAYER";
+        self.badgePillLabel.text = @" STORY ";
+        self.badgePillLabel.backgroundColor = [UIColor colorWithRed:0.10 green:0.55 blue:0.32 alpha:1.0];
+    } else if (tab == GTALaunchTabOnline) {
+        targetBtn = self.tabOnlineBtn;
+        self.heroGradient.colors = @[
+            (id)[UIColor colorWithRed:0.07 green:0.16 blue:0.34 alpha:1.0].CGColor,
+            (id)[UIColor colorWithRed:0.03 green:0.05 blue:0.10 alpha:1.0].CGColor
+        ];
+        self.heroEmblemLabel.text = @"GTA ONLINE";
+        self.heroTitleLabel.text = @"COMMUNITY RELAY / P2P MULTIPLAYER";
+        self.badgePillLabel.text = @" ONLINE ";
+        self.badgePillLabel.backgroundColor = [UIColor colorWithRed:0.14 green:0.42 blue:0.82 alpha:1.0];
     } else {
-        self.modeHintLabel.text = @"Mode Story / Solo: Memuat GTA V offline langsung dari file Documents/GTAV tanpa overlay RP.";
-        [self.playButton setTitle:@"PLAY STORY MODE" forState:UIControlStateNormal];
-        self.playButton.backgroundColor = [UIColor colorWithRed:0.12 green:0.65 blue:0.38 alpha:1.0];
+        targetBtn = self.tabRpBtn;
+        self.heroGradient.colors = @[
+            (id)[UIColor colorWithRed:0.58 green:0.06 blue:0.08 alpha:1.0].CGColor,
+            (id)[UIColor colorWithRed:0.22 green:0.03 blue:0.06 alpha:1.0].CGColor,
+            (id)[UIColor colorWithRed:0.07 green:0.02 blue:0.04 alpha:1.0].CGColor
+        ];
+        self.heroEmblemLabel.text = srvName.uppercaseString;
+        self.heroTitleLabel.text = @"ROLEPLAY SERVER · FIVEM-STYLE NUI + VOICE";
+        self.badgePillLabel.text = @" ROLEPLAY ";
+        self.badgePillLabel.backgroundColor = [UIColor colorWithRed:0.78 green:0.10 blue:0.14 alpha:1.0];
     }
+
+    self.indicatorTopConstraint.active = NO;
+    self.indicatorTopConstraint = [self.tabIndicator.centerYAnchor constraintEqualToAnchor:targetBtn.centerYAnchor];
+    self.indicatorTopConstraint.active = YES;
+    [UIView animateWithDuration:0.18 animations:^{ [self.sidebarView layoutIfNeeded]; }];
+    [self updateStatusLine];
 }
 
-- (void)loadSavedSettings {
+- (void)updateStatusLine {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    if ([ud objectForKey:@"custom_launch_mode"] != nil) {
-        NSInteger savedMode = [ud integerForKey:@"custom_launch_mode"];
-        if (savedMode >= 0 && savedMode <= 2) {
-            self.modeControl.selectedSegmentIndex = savedMode;
+    NSString *relay = [ud stringForKey:@"nc_relay_addr"] ?: @"10.88.0.1:7788";
+    NSString *fileTxt = (self.lastScan && self.lastScan.hasCommonRpf)
+        ? [NSString stringWithFormat:@"GTAV Ready (%@)", GTAFormatBytes(self.lastScan.totalBytes)]
+        : @"File GTAV belum ditemukan (tap FILE)";
+
+    if (self.activeTab == GTALaunchTabRoleplay) {
+        NSString *srvTxt = self.serverOnline
+            ? [NSString stringWithFormat:@"Server Online (%ld warga) · %@", (long)self.onlinePlayers, relay]
+            : [NSString stringWithFormat:@"Relay: %@ · %@", relay, fileTxt];
+        self.statusSubtitleLabel.text = srvTxt;
+    } else {
+        self.statusSubtitleLabel.text = fileTxt;
+    }
+    [self.accountPillBtn setTitle:[NSString stringWithFormat:@"AKUN · %@", self.characterName] forState:UIControlStateNormal];
+}
+
+#pragma mark - Live NEOCITY RP Backend Polling
+
+- (void)pollRoleplayServer {
+    NSString *apiBase = [[NSUserDefaults standardUserDefaults] stringForKey:@"nc_api_url"] ?: @"";
+    if (apiBase.length == 0) return;
+    NSURL *statusURL = [NSURL URLWithString:[apiBase stringByAppendingString:@"/api/public/status"]];
+    if (!statusURL) return;
+
+    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration defaultSessionConfiguration];
+    cfg.timeoutIntervalForRequest = 4.0;
+    NSURLSession *sess = [NSURLSession sessionWithConfiguration:cfg];
+
+    [[sess dataTaskWithURL:statusURL completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        if (err || !data) return;
+        NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![json isKindOfClass:[NSDictionary class]]) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.serverOnline = YES;
+            NSNumber *online = json[@"onlinePlayers"] ?: json[@"playersOnline"] ?: json[@"online"];
+            self.onlinePlayers = online ? online.integerValue : 1;
+            [self updateStatusLine];
+        });
+    }] resume];
+}
+
+#pragma mark - Account, Server, Files & Settings Modals
+
+- (void)openAccountModal {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSString *srvName = [ud stringForKey:@"nc_server_name"] ?: @"NEOCITY RP";
+    NSString *msg = [NSString stringWithFormat:
+        @"Server: %@\nAkun: %@\nStatus: %@\nKarakter IC: %@\nJob: %@\nTunai: $%ld | Bank: $%ld",
+        srvName, self.accountDisplayName, self.accountRoleStatus,
+        self.characterName, self.characterJob, (long)self.cashBalance, (long)self.bankBalance];
+
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"AKUN %@", srvName.uppercaseString]
+                                                                message:msg
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"Nama Karakter IC (misal: Domas)";
+        tf.text = self.characterName;
+    }];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Simpan & Login Server" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSString *name = ac.textFields.firstObject.text;
+        if (name.length > 0) {
+            self.characterName = name;
+            self.accountDisplayName = name;
+            self.accountRoleStatus = @"Warga Aktif";
+            [ud setObject:name forKey:@"nc_char_name"];
+            [ud synchronize];
+            [self updateStatusLine];
+            [self pollRoleplayServer];
         }
-    }
-
-    NSInteger fps = [ud integerForKey:@"fps"];
-    if (fps == 30) self.fpsControl.selectedSegmentIndex = 0;
-    else if (fps == 45) self.fpsControl.selectedSegmentIndex = 1;
-    else if (fps == 120) self.fpsControl.selectedSegmentIndex = 3;
-    else self.fpsControl.selectedSegmentIndex = 2;
-
-    self.metalFxSwitch.on = ([ud objectForKey:@"metalfx"] != nil) ? [ud boolForKey:@"metalfx"] : YES;
-    self.fpsCounterSwitch.on = [ud boolForKey:@"fpscounter"];
-    self.metalHudSwitch.on = [ud boolForKey:@"metalhud"];
-    self.scriptHookSwitch.on = ([ud objectForKey:@"scripthook"] != nil) ? [ud boolForKey:@"scripthook"] : YES;
-
-    self.rpServerNameField.text = [ud stringForKey:@"custom_rp_name"] ?: @"NEOCITY RP";
-    self.rpRelayField.text = [ud stringForKey:@"custom_rp_relay"] ?: @"10.88.0.1:7788";
-    self.rpPasswordField.text = [ud stringForKey:@"custom_rp_password"] ?: @"";
-    self.rpNuiUrlField.text = [ud stringForKey:@"custom_rp_nui_url"] ?: @"";
-    self.rpCharacterField.text = [ud stringForKey:@"custom_rp_character"] ?: @"Warga Baru";
-    self.rpNuiOverlaySwitch.on = ([ud objectForKey:@"custom_rp_nui_enabled"] != nil) ? [ud boolForKey:@"custom_rp_nui_enabled"] : YES;
-
-    self.serverField.text = [ud stringForKey:@"custom_online_server"] ?: @"";
-    self.passwordField.text = [ud stringForKey:@"custom_online_password"] ?: @"";
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Tutup" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
 }
 
-- (void)settingsChanged {
+- (void)openServerModal {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    GTALaunchMode mode = (GTALaunchMode)self.modeControl.selectedSegmentIndex;
-    [ud setInteger:mode forKey:@"custom_launch_mode"];
-
-    NSArray<NSNumber *> *fpsValues = @[@30, @45, @60, @120];
-    NSInteger idx = MAX(0, MIN((NSInteger)fpsValues.count - 1, self.fpsControl.selectedSegmentIndex));
-    [ud setInteger:fpsValues[idx].integerValue forKey:@"fps"];
-    [ud setBool:self.metalFxSwitch.isOn forKey:@"metalfx"];
-    [ud setBool:self.fpsCounterSwitch.isOn forKey:@"fpscounter"];
-    [ud setBool:self.metalHudSwitch.isOn forKey:@"metalhud"];
-    // Ensure ScriptHookV stays enabled in Roleplay mode if user toggled it on
-    [ud setBool:(mode == GTALaunchModeRoleplay ? YES : self.scriptHookSwitch.isOn) forKey:@"scripthook"];
-
-    [ud setObject:(self.rpServerNameField.text ?: @"NEOCITY RP") forKey:@"custom_rp_name"];
-    [ud setObject:(self.rpRelayField.text ?: @"") forKey:@"custom_rp_relay"];
-    [ud setObject:(self.rpPasswordField.text ?: @"") forKey:@"custom_rp_password"];
-    [ud setObject:(self.rpNuiUrlField.text ?: @"") forKey:@"custom_rp_nui_url"];
-    [ud setObject:(self.rpCharacterField.text ?: @"Warga Baru") forKey:@"custom_rp_character"];
-    [ud setBool:self.rpNuiOverlaySwitch.isOn forKey:@"custom_rp_nui_enabled"];
-
-    [ud setObject:(self.serverField.text ?: @"") forKey:@"custom_online_server"];
-    [ud setObject:(self.passwordField.text ?: @"") forKey:@"custom_online_password"];
-    [ud synchronize];
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Konfigurasi Server Roleplay"
+                                                                message:@"Hubungkan ke server NEOCITY RP milikmu (PC LAN / VPS WireGuard)."
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"Nama Kota (misal NEOCITY RP)";
+        tf.text = [ud stringForKey:@"nc_server_name"];
+    }];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"API Backend (misal http://10.88.0.1:3001)";
+        tf.text = [ud stringForKey:@"nc_api_url"];
+    }];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"Relay UDP 7788 (misal 10.88.0.1:7788)";
+        tf.text = [ud stringForKey:@"nc_relay_addr"];
+    }];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"Join Password Relay";
+        tf.text = [ud stringForKey:@"nc_relay_pass"];
+    }];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"Custom NUI URL (kosong = FiveM HUD bawaan)";
+        tf.text = [ud stringForKey:@"nc_nui_url"];
+    }];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Simpan" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [ud setObject:(ac.textFields[0].text.length ? ac.textFields[0].text : @"NEOCITY RP") forKey:@"nc_server_name"];
+        [ud setObject:(ac.textFields[1].text ?: @"") forKey:@"nc_api_url"];
+        [ud setObject:(ac.textFields[2].text ?: @"") forKey:@"nc_relay_addr"];
+        [ud setObject:(ac.textFields[3].text ?: @"") forKey:@"nc_relay_pass"];
+        [ud setObject:(ac.textFields[4].text ?: @"") forKey:@"nc_nui_url"];
+        [ud synchronize];
+        [self selectTab:self.activeTab];
+        [self pollRoleplayServer];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Batal" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
 }
 
-#pragma mark - File Scanning & Importing
+- (void)openFilesModal {
+    GTAGameScanResult *s = self.lastScan;
+    NSString *msg = s
+        ? [NSString stringWithFormat:@"Folder: Files > On My iPhone > GTA V > GTAV\ncommon.rpf: %@ | x64: %ld/23\nupdate.rpf: %@ | ScriptHook: %ld | Mods: %ld\nTotal: %@",
+            s.hasCommonRpf ? @"OK" : @"TIDAK ADA", (long)s.x64ArchiveCount,
+            s.hasUpdateRpf ? @"OK" : @"Tidak ada", (long)s.scriptModCount, (long)s.dlcModCount,
+            GTAFormatBytes(s.totalBytes)]
+        : @"Sedang memindai...";
+
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"File Game GTAV & Mod"
+                                                                message:msg
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Import Folder GTAV" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [self importGameFolderTapped];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Import Script / Mod (.dll/.asi/.rpf)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [self importModTapped];
+    }]];
+    if (s && s.hasUnsafeMultisample) {
+        [ac addAction:[UIAlertAction actionWithTitle:@"Hapus -multiSample (Fix Glitch Apple GPU)" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+            [self fixMsaaTapped];
+        }]];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:@"Rescan" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [self refreshGameFiles];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Tutup" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)openSettingsModal {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSInteger fps = [ud integerForKey:@"fps"] ?: 60;
+    BOOL mfx = [ud boolForKey:@"metalfx"];
+    BOOL shv = [ud boolForKey:@"scripthook"];
+    NSString *msg = [NSString stringWithFormat:@"FPS: %ld | MetalFX: %@ | ScriptHookV: %@",
+                     (long)fps, mfx ? @"ON" : @"OFF", shv ? @"ON" : @"OFF"];
+
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Pengaturan Engine & Metal"
+                                                                message:msg
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Set FPS 60 (Recommended)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [ud setInteger:60 forKey:@"fps"]; [ud synchronize];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Set FPS 30 (Hemat Baterai)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [ud setInteger:30 forKey:@"fps"]; [ud synchronize];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:(mfx ? @"Matikan MetalFX" : @"Nyalakan MetalFX") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [ud setBool:!mfx forKey:@"metalfx"]; [ud synchronize];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:(shv ? @"Matikan ScriptHookV" : @"Nyalakan ScriptHookV") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [ud setBool:!shv forKey:@"scripthook"]; [ud synchronize];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Tutup" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+#pragma mark - File Scanning & Document Picker
 
 - (void)refreshGameFiles {
-    [self.spinner startAnimating];
-    self.statusBadge.text = @"Scanning Documents/GTAV...";
-    self.statusBadge.textColor = [UIColor systemYellowColor];
-
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         GTAGameScanResult *scan = GTAScanGameDirectory();
         dispatch_async(dispatch_get_main_queue(), ^{
             self.lastScan = scan;
-            [self.spinner stopAnimating];
-            self.fixMsaaButton.hidden = !scan.hasUnsafeMultisample;
-
-            if (scan.hasCommonRpf) {
-                self.statusBadge.text = [NSString stringWithFormat:@"READY (%@)", GTAFormatBytes(scan.totalBytes)];
-                self.statusBadge.textColor = [UIColor systemGreenColor];
-            } else {
-                self.statusBadge.text = @"MISSING common.rpf";
-                self.statusBadge.textColor = [UIColor systemRedColor];
-            }
-
-            self.filesDetailLabel.text = [NSString stringWithFormat:
-                @"Path: Files > On My iPhone > GTA V > GTAV\n"
-                @"common.rpf      : %@\n"
-                @"x64a-w.rpf      : %ld / 23 found\n"
-                @"update.rpf      : %@\n"
-                @"update2.rpf     : %@\n"
-                @"ScriptHook mods : %ld (.dll/.asi)\n"
-                @"DLC/RPF mods    : %ld",
-                scan.hasCommonRpf ? @"OK" : @"NOT FOUND",
-                (long)scan.x64ArchiveCount,
-                scan.hasUpdateRpf ? @"OK" : @"Missing",
-                scan.hasUpdate2Rpf ? @"OK" : @"Missing",
-                (long)scan.scriptModCount,
-                (long)scan.dlcModCount
-            ];
+            [self updateStatusLine];
         });
     });
 }
@@ -797,10 +838,6 @@ typedef NS_ENUM(NSInteger, GTAPickerMode) {
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     if (urls.count == 0) return;
-    [self.spinner startAnimating];
-    self.statusBadge.text = @"Importing files...";
-    self.statusBadge.textColor = [UIColor systemYellowColor];
-
     GTAPickerMode mode = self.pickerMode;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSFileManager *fm = [NSFileManager defaultManager];
@@ -811,67 +848,28 @@ typedef NS_ENUM(NSInteger, GTAPickerMode) {
         [fm createDirectoryAtPath:scriptsDir withIntermediateDirectories:YES attributes:nil error:nil];
         [fm createDirectoryAtPath:modsDir withIntermediateDirectories:YES attributes:nil error:nil];
 
-        NSInteger imported = 0;
-        NSString *lastErr = nil;
-
         for (NSURL *url in urls) {
             BOOL scoped = [url startAccessingSecurityScopedResource];
             BOOL isDir = NO;
             [fm fileExistsAtPath:url.path isDirectory:&isDir];
-            NSError *err = nil;
-
             if (mode == GTAPickerModeGameFolder && isDir) {
-                NSArray<NSString *> *children = [fm contentsOfDirectoryAtPath:url.path error:&err];
-                for (NSString *child in children) {
-                    NSString *src = [url.path stringByAppendingPathComponent:child];
+                for (NSString *child in [fm contentsOfDirectoryAtPath:url.path error:nil]) {
                     NSString *dst = [gameDir stringByAppendingPathComponent:child];
-                    if ([fm fileExistsAtPath:dst]) {
-                        [fm removeItemAtPath:dst error:nil];
-                    }
-                    if ([fm copyItemAtPath:src toPath:dst error:&err]) {
-                        imported++;
-                    } else if (err) {
-                        lastErr = err.localizedDescription;
-                    }
+                    [fm removeItemAtPath:dst error:nil];
+                    [fm copyItemAtPath:[url.path stringByAppendingPathComponent:child] toPath:dst error:nil];
                 }
             } else {
-                NSString *name = url.lastPathComponent;
-                NSString *ext = name.pathExtension.lowercaseString;
-                NSString *targetDir = gameDir;
-                if (mode == GTAPickerModeModOrScript) {
-                    if ([ext isEqualToString:@"dll"] || [ext isEqualToString:@"asi"]) {
-                        targetDir = scriptsDir;
-                    } else {
-                        targetDir = modsDir;
-                    }
-                }
-                NSString *dst = [targetDir stringByAppendingPathComponent:name];
-                if ([fm fileExistsAtPath:dst]) {
-                    [fm removeItemAtPath:dst error:nil];
-                }
-                if ([fm copyItemAtPath:url.path toPath:dst error:&err]) {
-                    imported++;
-                } else if (err) {
-                    lastErr = err.localizedDescription;
-                }
+                NSString *ext = url.lastPathComponent.pathExtension.lowercaseString;
+                NSString *targetDir = (mode == GTAPickerModeModOrScript)
+                    ? (([ext isEqualToString:@"dll"] || [ext isEqualToString:@"asi"]) ? scriptsDir : modsDir)
+                    : gameDir;
+                NSString *dst = [targetDir stringByAppendingPathComponent:url.lastPathComponent];
+                [fm removeItemAtPath:dst error:nil];
+                [fm copyItemAtPath:url.path toPath:dst error:nil];
             }
-
-            if (scoped) {
-                [url stopAccessingSecurityScopedResource];
-            }
+            if (scoped) [url stopAccessingSecurityScopedResource];
         }
-
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self refreshGameFiles];
-            NSString *msg = lastErr
-                ? [NSString stringWithFormat:@"Imported %ld item(s). Last error: %@", (long)imported, lastErr]
-                : [NSString stringWithFormat:@"Successfully imported %ld item(s).", (long)imported];
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Import Complete"
-                                                                           message:msg
-                                                                    preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-            [self presentViewController:alert animated:YES completion:nil];
-        });
+        dispatch_async(dispatch_get_main_queue(), ^{ [self refreshGameFiles]; });
     });
 }
 
@@ -879,62 +877,64 @@ typedef NS_ENUM(NSInteger, GTAPickerMode) {
     NSString *path = GTACommandlinePath();
     NSString *content = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
     if (!content) return;
-
     NSRegularExpression *rx = [NSRegularExpression regularExpressionWithPattern:@"-multiSample(\\s+\\d+)?"
                                                                         options:NSRegularExpressionCaseInsensitive
                                                                           error:nil];
-    NSString *cleaned = [rx stringByReplacingMatchesInString:content
-                                                     options:0
-                                                       range:NSMakeRange(0, content.length)
-                                                withTemplate:@""];
+    NSString *cleaned = [rx stringByReplacingMatchesInString:content options:0 range:NSMakeRange(0, content.length) withTemplate:@""];
     [cleaned writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
     [self refreshGameFiles];
 }
 
-#pragma mark - Launch Engine + Optional FiveM NUI Overlay
+#pragma mark - Launch Engine
 
 - (void)playTapped {
-    [self settingsChanged];
-
     if (self.lastScan && !self.lastScan.hasCommonRpf) {
         UIAlertController *alert = [UIAlertController
-            alertControllerWithTitle:@"GTAV Game Files Not Found"
-                             message:@"common.rpf was not found in Files > On My iPhone > GTA V > GTAV.\n\nCopy your downloaded GTAV folder there (or tap Import GTAV Folder), or launch anyway to inspect."
+            alertControllerWithTitle:@"File GTAV Belum Ada"
+                             message:@"common.rpf belum ditemukan di Files > On My iPhone > GTA V Custom > GTAV.\nSilakan Import Folder GTAV terlebih dahulu."
                       preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"Launch Anyway" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"Import Folder GTAV" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [self importGameFolderTapped];
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Tetap Jalankan" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
             [self executeEngineBoot];
         }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Batal" style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
         return;
     }
-
     [self executeEngineBoot];
 }
 
 - (void)executeEngineBoot {
-    GTALaunchMode mode = (GTALaunchMode)self.modeControl.selectedSegmentIndex;
-    BOOL attachNui = (mode == GTALaunchModeRoleplay && self.rpNuiOverlaySwitch.isOn);
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    BOOL attachNui = (self.activeTab == GTALaunchTabRoleplay);
+    if (attachNui) {
+        [ud setBool:YES forKey:@"scripthook"];
+        [ud synchronize];
+    }
+
     UIWindow *targetWindow = self.hostVC.view.window ?: self.view.window;
     UIViewController *stockPresenter = self.presentingViewController;
 
     NSDictionary *rpConfig = @{
-        @"serverName": self.rpServerNameField.text.length ? self.rpServerNameField.text : @"NEOCITY RP",
-        @"relay": self.rpRelayField.text ?: @"",
-        @"nuiUrl": self.rpNuiUrlField.text ?: @"",
-        @"characterName": self.rpCharacterField.text.length ? self.rpCharacterField.text : @"Warga Baru",
-        @"scriptMods": @(self.lastScan ? self.lastScan.scriptModCount : 0),
-        @"x64Count": @(self.lastScan ? self.lastScan.x64ArchiveCount : 0)
+        @"serverName": [ud stringForKey:@"nc_server_name"] ?: @"NEOCITY RP",
+        @"apiUrl": [ud stringForKey:@"nc_api_url"] ?: @"",
+        @"relay": [ud stringForKey:@"nc_relay_addr"] ?: @"",
+        @"nuiUrl": [ud stringForKey:@"nc_nui_url"] ?: @"",
+        @"characterName": self.characterName ?: @"Warga Baru",
+        @"job": self.characterJob ?: @"Warga",
+        @"cash": @(self.cashBalance),
+        @"bank": @(self.bankBalance),
+        @"onlinePlayers": @(self.onlinePlayers),
+        @"scriptMods": @(self.lastScan ? self.lastScan.scriptModCount : 0)
     };
 
     GTAPlayBlock playBlock = self.onPlay;
     self.onPlay = nil;
-    // Dismiss custom launcher AND the underlying stock MPLauncherViewController cleanly before calling onPlay()
     [self dismissViewControllerAnimated:NO completion:^{
         void (^finishBoot)(void) = ^{
-            if (playBlock) {
-                playBlock();
-            }
+            if (playBlock) playBlock();
             if (attachNui && targetWindow) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                     [[GTARoleplayOverlayManager shared] attachToWindow:targetWindow config:rpConfig];
@@ -949,22 +949,11 @@ typedef NS_ENUM(NSInteger, GTAPickerMode) {
     }];
 }
 
-- (void)openStockLauncherTapped {
-    // Stock MPLauncherViewController is already safely underneath; simply dismiss our modal overlay
-    [self dismissViewControllerAnimated:YES completion:nil];
-}
-
-- (void)onQuit {
-    [[GTARoleplayOverlayManager shared] detach];
-    [self dismissViewControllerAnimated:YES completion:nil];
-}
-
 @end
 
 #pragma mark - Crash-Proof Runtime Hook Installation
 
 static id CustomInitWithPlayHost(id self, SEL _cmd, GTAPlayBlock onPlay, UIViewController *host) {
-    // Keep the genuine MPLauncherViewController instance intact so libgtacompat.dylib never crashes on ivars/selectors
     id inst = ((id (*)(id, SEL, id, id))gOrigInitWithPlayHost)(self, _cmd, onPlay, host);
     if (inst) {
         objc_setAssociatedObject(inst, kGTAPlayBlockKey, [onPlay copy], OBJC_ASSOCIATION_COPY_NONATOMIC);
@@ -979,16 +968,12 @@ static void CustomLauncherViewDidAppear(id self, SEL _cmd, BOOL animated) {
         ((void (*)(id, SEL, BOOL))gOrigViewDidAppear)(self, _cmd, animated);
     }
     NSNumber *alreadyShown = objc_getAssociatedObject(self, kGTACustomShownKey);
-    if (alreadyShown.boolValue) {
-        return;
-    }
+    if (alreadyShown.boolValue) return;
     objc_setAssociatedObject(self, kGTACustomShownKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     GTAPlayBlock playBlock = objc_getAssociatedObject(self, kGTAPlayBlockKey);
     UIViewController *host = objc_getAssociatedObject(self, kGTAHostVCKey);
-    if (!playBlock || ![self isKindOfClass:[UIViewController class]]) {
-        return;
-    }
+    if (!playBlock || ![self isKindOfClass:[UIViewController class]]) return;
 
     UIViewController *stockVC = (UIViewController *)self;
     GTACustomLauncherViewController *customVC = [[GTACustomLauncherViewController alloc] initWithPlay:playBlock host:host];
@@ -1002,19 +987,13 @@ static void CustomLauncherViewDidAppear(id self, SEL _cmd, BOOL animated) {
 __attribute__((constructor))
 static void InstallCustomLauncherHook(void) {
     Class launcherCls = objc_getClass("MPLauncherViewController");
-    if (!launcherCls) {
-        NSLog(@"[CustomLauncher] MPLauncherViewController not loaded yet.");
-        return;
-    }
+    if (!launcherCls) return;
     Method initM = class_getInstanceMethod(launcherCls, sel_registerName("initWithPlay:host:"));
-    if (initM) {
-        gOrigInitWithPlayHost = method_setImplementation(initM, (IMP)CustomInitWithPlayHost);
-    }
+    if (initM) gOrigInitWithPlayHost = method_setImplementation(initM, (IMP)CustomInitWithPlayHost);
     Method appearM = class_getInstanceMethod(launcherCls, sel_registerName("viewDidAppear:"));
     if (appearM) {
         gOrigViewDidAppear = method_setImplementation(appearM, (IMP)CustomLauncherViewDidAppear);
     } else {
         class_addMethod(launcherCls, sel_registerName("viewDidAppear:"), (IMP)CustomLauncherViewDidAppear, "v@:B");
     }
-    NSLog(@"[CustomLauncher] Installed crash-proof hooks on MPLauncherViewController");
 }

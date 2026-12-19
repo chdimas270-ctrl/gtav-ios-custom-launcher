@@ -3,213 +3,321 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>FiveM-Style RP NUI</title>
+<title>NEOCITY RP — FiveM-Style NUI</title>
 <style>
   :root {
-    --bg-glass: rgba(11, 15, 23, 0.84);
-    --border-glass: rgba(255, 255, 255, 0.12);
-    --accent: #22d3ee;
-    --accent-green: #10b981;
-    --accent-amber: #f59e0b;
-    --accent-red: #ef4444;
+    --glass: rgba(12, 15, 22, 0.78);
+    --border: rgba(255, 255, 255, 0.14);
+    --red: #ef4444;
+    --green: #22c55e;
+    --amber: #f59e0b;
+    --blue: #38bdf8;
     --text: #f8fafc;
-    --muted: #94a3b8;
+    --muted: #cbd5e1;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;
     background: transparent; color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
     overflow: hidden;
   }
 
-  /* Loading Screen (FiveM style) */
+  /* Loading Screen */
   #loading-screen {
-    position: fixed; inset: 0; z-index: 50;
-    background: radial-gradient(circle at 20% 20%, rgba(34,211,238,0.22), transparent 45%),
-                linear-gradient(135deg, #070b12 0%, #0f172a 60%, #090d16 100%);
+    position: fixed; inset: 0; z-index: 60;
+    background: radial-gradient(circle at 30% 25%, rgba(220,38,38,0.34), transparent 50%),
+                linear-gradient(135deg, #090306 0%, #14080d 55%, #07070c 100%);
     display: flex; flex-direction: column; justify-content: space-between;
     padding: 28px 36px; transition: opacity 0.35s ease;
   }
   #loading-screen.hidden { opacity: 0; pointer-events: none; }
-  .brand-row { display: flex; justify-content: space-between; align-items: center; }
-  .brand-title { font-size: 28px; font-weight: 800; letter-spacing: 1px; }
-  .brand-pill {
-    font-size: 12px; font-weight: 700; padding: 6px 12px; border-radius: 999px;
-    background: rgba(34,211,238,0.16); border: 1px solid rgba(34,211,238,0.45); color: var(--accent);
-  }
-  .loading-center { max-width: 540px; }
-  .loading-subtitle { color: var(--muted); font-size: 14px; margin-top: 6px; line-height: 1.5; }
-  .progress-wrap { margin-top: 18px; background: rgba(255,255,255,0.08); height: 8px; border-radius: 99px; overflow: hidden; }
-  .progress-bar { height: 100%; width: 30%; background: linear-gradient(90deg, var(--accent), var(--accent-green)); transition: width 0.3s ease; }
-  .loading-footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
-  .meta-line { font-size: 12px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, monospace; }
-  .btn {
-    border: 0; border-radius: 10px; padding: 10px 18px; font-size: 14px; font-weight: 700;
-    color: #fff; cursor: pointer; background: var(--accent-green);
-  }
-  .btn.secondary { background: rgba(255,255,255,0.12); }
-  .btn.danger { background: var(--accent-red); }
+  .load-top { display: flex; justify-content: space-between; align-items: center; }
+  .load-brand { font-size: 30px; font-weight: 900; letter-spacing: 1px; }
+  .load-tag { font-size: 11px; font-weight: 800; padding: 5px 10px; border-radius: 6px; background: rgba(239,68,68,0.22); border: 1px solid rgba(239,68,68,0.55); }
+  .progress-wrap { margin-top: 16px; max-width: 480px; height: 7px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; }
+  .progress-bar { height: 100%; width: 25%; background: linear-gradient(90deg, #ef4444, #f59e0b); transition: width 0.3s ease; }
+  .load-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .btn { border: 0; border-radius: 9px; padding: 10px 16px; font-size: 13px; font-weight: 800; color: #fff; cursor: pointer; background: #dc2626; }
+  .btn.secondary { background: rgba(255,255,255,0.14); }
+  .btn.green { background: #16a34a; }
 
-  /* Persistent FiveM-style HUD */
-  #hud {
-    position: fixed; inset: 0; pointer-events: none; z-index: 10;
-    padding: 12px 16px;
+  /* FiveM / 5IVEIND-Style In-Game HUD */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 15; }
+
+  /* Top-Right Server + Money Card (like Screenshot 3) */
+  .hud-tr {
+    position: absolute; top: 10px; right: 14px;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 5px;
   }
-  .hud-top-left {
-    position: absolute; top: 12px; left: 16px;
-    background: var(--bg-glass); border: 1px solid var(--border-glass);
-    border-radius: 10px; padding: 8px 12px; backdrop-filter: blur(10px);
-    display: flex; gap: 12px; align-items: center; font-size: 12px;
+  .hud-box {
+    background: var(--glass); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 10px; backdrop-filter: blur(8px);
   }
-  .hud-city { font-weight: 800; color: var(--accent); }
-  .hud-money { color: var(--accent-green); font-weight: 700; }
-  .hud-bottom-left {
-    position: absolute; bottom: 14px; left: 16px;
-    display: flex; gap: 8px; align-items: center;
-  }
-  .stat-chip {
-    background: var(--bg-glass); border: 1px solid var(--border-glass);
-    border-radius: 8px; padding: 6px 10px; font-size: 11px; font-weight: 700;
-    backdrop-filter: blur(8px);
+  .srv-title { font-size: 15px; font-weight: 900; letter-spacing: 0.8px; text-align: right; }
+  .srv-title span { color: var(--red); }
+  .srv-meta { display: flex; gap: 8px; align-items: center; font-size: 11px; font-weight: 700; margin-top: 2px; color: var(--muted); }
+  .srv-meta b { color: #fff; }
+  .money-box { font-size: 12px; font-weight: 700; min-width: 142px; }
+  .money-row { display: flex; justify-content: space-between; gap: 12px; }
+  .money-row + .money-row { margin-top: 2px; }
+
+  /* Right Voice Speaker Pill */
+  .voice-pill {
+    position: absolute; right: 14px; top: 132px;
+    background: var(--glass); border: 1px solid rgba(34,197,94,0.45);
+    border-radius: 8px; padding: 5px 10px; font-size: 12px; font-weight: 700;
+    color: var(--green); display: flex; align-items: center; gap: 6px;
   }
 
-  /* Interactive FiveM RP Menu Modal */
+  /* Mid-Left Clock, Postal & Job */
+  .hud-ml {
+    position: absolute; left: 16px; top: 112px;
+    background: var(--glass); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 10px; font-size: 11.5px; font-weight: 700;
+  }
+
+  /* Bottom-Left Street & Circular Needs */
+  .hud-bl {
+    position: absolute; left: 16px; bottom: 14px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .street-box {
+    background: var(--glass); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 10px; display: flex; align-items: center; gap: 10px;
+  }
+  .compass { font-size: 13px; font-weight: 900; padding-right: 10px; border-right: 1px solid var(--border); }
+  .street-main { font-size: 12px; font-weight: 800; }
+  .street-sub { font-size: 10.5px; color: var(--muted); }
+  .needs-row { display: flex; gap: 8px; }
+  .ring {
+    width: 34px; height: 34px; border-radius: 50%;
+    background: var(--glass); display: flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: 900; border: 2.5px solid var(--red);
+  }
+  .ring.hunger { border-color: var(--amber); }
+  .ring.thirst { border-color: var(--blue); }
+  .ring.stamina { border-color: #e2e8f0; }
+
+  /* Interactive RP Menu Modal */
   #rp-menu {
-    position: fixed; inset: 0; z-index: 40;
-    background: rgba(5, 8, 15, 0.65); backdrop-filter: blur(8px);
-    display: none; align-items: center; justify-content: center; padding: 20px;
+    position: fixed; inset: 0; z-index: 45;
+    background: rgba(6, 8, 14, 0.72); backdrop-filter: blur(8px);
+    display: none; align-items: center; justify-content: center; padding: 18px;
   }
   #rp-menu.open { display: flex; }
-  .menu-panel {
+  .panel {
     width: min(680px, 94vw); max-height: 86vh; overflow: auto;
-    background: rgba(15, 23, 42, 0.94); border: 1px solid var(--border-glass);
-    border-radius: 16px; padding: 20px;
+    background: rgba(15, 19, 28, 0.96); border: 1px solid var(--border);
+    border-radius: 14px; padding: 18px;
   }
-  .menu-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
-  .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
-  .tab {
-    padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 700;
-    background: rgba(255,255,255,0.08); color: var(--muted); border: 0; cursor: pointer;
-  }
-  .tab.active { background: var(--accent); color: #06121c; }
+  .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  .tab { padding: 7px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 800; background: rgba(255,255,255,0.08); color: var(--muted); border: 0; cursor: pointer; }
+  .tab.active { background: #dc2626; color: #fff; }
   .tab-body { display: none; }
   .tab-body.active { display: block; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-  .card {
-    background: rgba(255,255,255,0.05); border: 1px solid var(--border-glass);
-    border-radius: 10px; padding: 12px; font-size: 13px;
-  }
-  .card-label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
-  .card-val { font-size: 15px; font-weight: 700; margin-top: 4px; }
+  .card { background: rgba(255,255,255,0.05); border: 1px solid var(--border); border-radius: 10px; padding: 10px; font-size: 12.5px; }
+  .card-lbl { font-size: 10.5px; color: var(--muted); text-transform: uppercase; }
+  .card-val { font-size: 14.5px; font-weight: 800; margin-top: 3px; }
 </style>
 </head>
 <body>
 
-  <!-- FiveM-Style Loading Screen -->
+  <!-- Loading Screen -->
   <div id="loading-screen">
-    <div class="brand-row">
-      <div class="brand-title" id="load-server-name">NEOCITY RP</div>
-      <div class="brand-pill">FIVEM-STYLE NUI (iOS METAL)</div>
+    <div class="load-top">
+      <div class="load-brand" id="load-brand">NEOCITY RP</div>
+      <div class="load-tag">DEDICATED RP · iOS METAL</div>
     </div>
-    <div class="loading-center">
-      <div style="font-size:18px;font-weight:700" id="load-status">Memuat RAGE Engine & ScriptHookV .NET 8...</div>
-      <div class="loading-subtitle">
-        Overlay NUI berjalan di atas engine GTA V ARM64 native. Sentuh tombol di bawah saat game selesai masuk agar kontrol gameplay aktif penuh.
-      </div>
+    <div>
+      <div style="font-size:18px;font-weight:800">Menghubungkan ke Kota & Memuat Engine GTA V...</div>
+      <div style="font-size:13px;color:var(--muted);margin-top:6px" id="load-meta">Relay: - | Karakter: -</div>
       <div class="progress-wrap"><div class="progress-bar" id="load-bar"></div></div>
     </div>
-    <div class="loading-footer">
-      <div class="meta-line" id="load-meta">Relay: - | Character: -</div>
-      <button class="btn" onclick="dismissLoading()">Masuk Kota (Hide Loading)</button>
+    <div class="load-foot">
+      <div style="font-size:12px;color:var(--muted)" id="load-api-status">Menyambung API Server...</div>
+      <button class="btn green" onclick="dismissLoading()">Masuk Kota</button>
     </div>
   </div>
 
-  <!-- Transparent FiveM-Style HUD -->
+  <!-- FiveM / 5IVEIND-Style HUD -->
   <div id="hud">
-    <div class="hud-top-left">
-      <span class="hud-city" id="hud-city">NEOCITY RP</span>
-      <span id="hud-char">Warga Baru</span>
-      <span class="hud-money" id="hud-cash">$5,000</span>
+    <div class="hud-tr">
+      <div class="hud-box">
+        <div class="srv-title" id="hud-brand">NEOCITY<span>RP</span></div>
+        <div class="srv-meta">
+          <span>ID <b id="hud-id">101</b></span>
+          <span>Online <b id="hud-online">1</b></span>
+          <span style="color:#f87171" id="hud-voice-range">10 m</span>
+        </div>
+      </div>
+      <div class="hud-box money-box">
+        <div class="money-row"><span style="color:var(--muted)">Tunai</span><span style="color:var(--green)" id="hud-cash">5.000 $</span></div>
+        <div class="money-row"><span style="color:var(--muted)">Bank</span><span id="hud-bank">0 $</span></div>
+      </div>
     </div>
-    <div class="hud-bottom-left">
-      <div class="stat-chip" style="color:#34d399">HP 100%</div>
-      <div class="stat-chip" style="color:#60a5fa">ARMOR 50%</div>
-      <div class="stat-chip" style="color:#fbbf24" id="hud-voice">VOICE: NORMAL</div>
+
+    <div class="voice-pill" id="hud-speaker">MIC · <span id="hud-char-pill">Warga Baru</span></div>
+
+    <div class="hud-ml">
+      <div id="hud-clock">12:00 · Postal 10025</div>
+      <div style="color:var(--amber);margin-top:2px" id="hud-job">Warga</div>
+    </div>
+
+    <div class="hud-bl">
+      <div class="street-box">
+        <div class="compass">W 278°</div>
+        <div>
+          <div class="street-main">New Empire Way</div>
+          <div class="street-sub">Los Santos International Airport</div>
+        </div>
+      </div>
+      <div class="needs-row">
+        <div class="ring">HP</div>
+        <div class="ring hunger">F</div>
+        <div class="ring thirst">W</div>
+        <div class="ring stamina">S</div>
+      </div>
     </div>
   </div>
 
-  <!-- Interactive FiveM-Style RP Menu -->
+  <!-- Interactive RP Menu -->
   <div id="rp-menu">
-    <div class="menu-panel">
-      <div class="menu-header">
+    <div class="panel">
+      <div class="panel-head">
         <div>
-          <div style="font-size:18px;font-weight:800" id="menu-title">NEOCITY RP — MENU WARGA</div>
-          <div style="font-size:12px;color:var(--muted)" id="menu-relay">Dedicated RP Relay</div>
+          <div style="font-size:17px;font-weight:900" id="menu-title">NEOCITY RP — MENU WARGA</div>
+          <div style="font-size:11.5px;color:var(--muted)" id="menu-sub">Relay & API Live</div>
         </div>
-        <button class="btn secondary" onclick="closeMenu()">Tutup (Resume Game)</button>
+        <button class="btn secondary" onclick="closeMenu()">Tutup</button>
       </div>
 
       <div class="tabs">
-        <button class="tab active" onclick="switchTab('status', this)">Karakter</button>
-        <button class="tab" onclick="switchTab('inventory', this)">Inventory</button>
-        <button class="tab" onclick="switchTab('radio', this)">Radio & Voice</button>
-        <button class="tab" onclick="switchTab('pause', this)">Sesi</button>
+        <button class="tab active" onclick="switchTab('char', this)">Karakter & Job</button>
+        <button class="tab" onclick="switchTab('shop', this)">Toko & Inventory</button>
+        <button class="tab" onclick="switchTab('voice', this)">Voice & Radio</button>
+        <button class="tab" onclick="switchTab('session', this)">Sesi</button>
       </div>
 
-      <div id="tab-status" class="tab-body active">
+      <div id="tab-char" class="tab-body active">
         <div class="grid">
-          <div class="card"><div class="card-label">Nama Warga</div><div class="card-val" id="stat-char">-</div></div>
-          <div class="card"><div class="card-label">Pekerjaan</div><div class="card-val">Warga Sipil</div></div>
-          <div class="card"><div class="card-label">Tunai</div><div class="card-val" style="color:#34d399">$5,000</div></div>
-          <div class="card"><div class="card-label">ScriptHook Mods</div><div class="card-val" id="stat-mods">0</div></div>
-        </div>
-      </div>
-
-      <div id="tab-inventory" class="tab-body">
-        <div class="grid">
-          <div class="card"><div class="card-label">Slot 1</div><div class="card-val">Smartphone (1x)</div></div>
-          <div class="card"><div class="card-label">Slot 2</div><div class="card-val">KTP Warga (1x)</div></div>
-          <div class="card"><div class="card-label">Slot 3</div><div class="card-val">Air Mineral (3x)</div></div>
-          <div class="card"><div class="card-label">Slot 4</div><div class="card-val">Radio HT (1x)</div></div>
-        </div>
-      </div>
-
-      <div id="tab-radio" class="tab-body">
-        <div class="grid">
-          <div class="card"><div class="card-label">Jarak Suara</div><div class="card-val" id="voice-mode-val">Normal (15m)</div></div>
-          <div class="card"><div class="card-label">Frekuensi Radio</div><div class="card-val">104.5 MHz</div></div>
+          <div class="card"><div class="card-lbl">Nama IC</div><div class="card-val" id="m-char">-</div></div>
+          <div class="card"><div class="card-lbl">Job Aktif</div><div class="card-val" id="m-job">Warga</div></div>
+          <div class="card"><div class="card-lbl">Tunai</div><div class="card-val" style="color:var(--green)" id="m-cash">$5.000</div></div>
+          <div class="card"><div class="card-lbl">Bank</div><div class="card-val" id="m-bank">$0</div></div>
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn secondary" onclick="setVoice('WHISPER (5m)')">Bisik</button>
-          <button class="btn secondary" onclick="setVoice('NORMAL (15m)')">Normal</button>
-          <button class="btn secondary" onclick="setVoice('SHOUT (35m)')">Teriak</button>
+          <button class="btn green" onclick="doJobShift('Kurir Kota', 350)">Kerja Kurir (+$350)</button>
+          <button class="btn secondary" onclick="doJobShift('Mekanik', 500)">Kerja Mekanik (+$500)</button>
+          <button class="btn secondary" onclick="doJobShift('Polisi', 650)">Patroli Polisi (+$650)</button>
+        </div>
+        <div id="job-msg" style="font-size:12px;color:var(--green);margin-top:8px"></div>
+      </div>
+
+      <div id="tab-shop" class="tab-body">
+        <div class="grid" id="shop-grid">
+          <div class="card"><div class="card-lbl">Item</div><div class="card-val">Smartphone (1x)</div></div>
+          <div class="card"><div class="card-lbl">Item</div><div class="card-val">Radio HT (1x)</div></div>
+          <div class="card"><div class="card-lbl">Item</div><div class="card-val">Air Mineral (3x)</div></div>
         </div>
       </div>
 
-      <div id="tab-pause" class="tab-body">
+      <div id="tab-voice" class="tab-body">
+        <div class="grid">
+          <div class="card"><div class="card-lbl">Jarak Voice</div><div class="card-val" id="v-range">10 m (Normal)</div></div>
+          <div class="card"><div class="card-lbl">Frekuensi Radio</div><div class="card-val">104.5 MHz</div></div>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn secondary" onclick="setVoice('5 m', '5 m (Bisik)')">Bisik (5m)</button>
+          <button class="btn secondary" onclick="setVoice('10 m', '10 m (Normal)')">Normal (10m)</button>
+          <button class="btn secondary" onclick="setVoice('35 m', '35 m (Teriak)')">Teriak (35m)</button>
+        </div>
+      </div>
+
+      <div id="tab-session" class="tab-body">
         <div style="display:flex;gap:10px;flex-wrap:wrap">
           <button class="btn secondary" onclick="closeMenu()">Kembali ke Game</button>
-          <button class="btn danger" onclick="disconnectSession()">Lepas NUI Overlay</button>
+          <button class="btn" onclick="postNative('disconnect')">Lepas Overlay NUI</button>
         </div>
       </div>
     </div>
   </div>
 
 <script>
+  let state = { serverName: 'NEOCITY RP', apiUrl: '', relay: '', characterName: 'Warga Baru', job: 'Warga', cash: 5000, bank: 0, onlinePlayers: 1 };
+
   function postNative(action, payload) {
     if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rpNui) {
       window.webkit.messageHandlers.rpNui.postMessage(Object.assign({ action: action }, payload || {}));
     }
   }
 
-  let progress = 25;
-  const bar = document.getElementById('load-bar');
-  const timer = setInterval(() => {
-    progress = Math.min(98, progress + 12);
-    bar.style.width = progress + '%';
-    if (progress >= 98) clearInterval(timer);
-  }, 600);
+  function fmt(n) { return Number(n || 0).toLocaleString('id-ID'); }
+
+  function renderState() {
+    document.getElementById('load-brand').textContent = state.serverName;
+    document.getElementById('hud-brand').innerHTML = state.serverName.replace(/RP$/i, '<span>RP</span>');
+    document.getElementById('hud-online').textContent = String(state.onlinePlayers || 1);
+    document.getElementById('hud-cash').textContent = fmt(state.cash) + ' $';
+    document.getElementById('hud-bank').textContent = fmt(state.bank) + ' $';
+    document.getElementById('hud-char-pill').textContent = state.characterName;
+    document.getElementById('hud-job').textContent = state.job;
+    document.getElementById('menu-title').textContent = state.serverName + ' — MENU WARGA';
+    document.getElementById('menu-sub').textContent = 'Relay: ' + (state.relay || 'Local') + ' | API: ' + (state.apiUrl || 'Offline');
+    document.getElementById('m-char').textContent = state.characterName;
+    document.getElementById('m-job').textContent = state.job;
+    document.getElementById('m-cash').textContent = '$' + fmt(state.cash);
+    document.getElementById('m-bank').textContent = '$' + fmt(state.bank);
+    document.getElementById('load-meta').textContent = 'Relay: ' + (state.relay || '-') + ' | Karakter: ' + state.characterName;
+  }
+
+  async function syncServerApi() {
+    if (!state.apiUrl) return;
+    try {
+      const r = await fetch(state.apiUrl.replace(/\/$/, '') + '/api/public/status');
+      if (r.ok) {
+        const j = await r.json();
+        state.onlinePlayers = j.onlinePlayers ?? j.playersOnline ?? j.online ?? state.onlinePlayers;
+        document.getElementById('load-api-status').textContent = 'Server Online (' + state.onlinePlayers + ' warga)';
+        renderState();
+      }
+    } catch (_) {
+      document.getElementById('load-api-status').textContent = 'Mode Standalone (API belum terjangkau)';
+    }
+  }
+
+  async function doJobShift(jobName, reward) {
+    state.job = jobName;
+    state.cash += reward;
+    renderState();
+    document.getElementById('job-msg').textContent = 'Job ' + jobName + ' selesai! +$' + fmt(reward);
+    if (state.apiUrl) {
+      try {
+        await fetch(state.apiUrl.replace(/\/$/, '') + '/api/jobs/complete-task', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ job: jobName, reward: reward })
+        });
+      } catch (_) {}
+    }
+  }
+
+  function updateClock() {
+    const d = new Date();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    document.getElementById('hud-clock').textContent = hh + ':' + mm + ' · Postal 10025';
+  }
+  setInterval(updateClock, 10000);
+  updateClock();
+
+  let p = 25;
+  const t = setInterval(() => {
+    p = Math.min(98, p + 15);
+    document.getElementById('load-bar').style.width = p + '%';
+    if (p >= 98) clearInterval(t);
+  }, 500);
 
   function dismissLoading() {
     document.getElementById('loading-screen').classList.add('hidden');
@@ -222,47 +330,35 @@
   }
 
   function switchTab(id, btn) {
-    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-    document.querySelectorAll('.tab-body').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+    document.querySelectorAll('.tab-body').forEach(x => x.classList.remove('active'));
     btn.classList.add('active');
     document.getElementById('tab-' + id).classList.add('active');
   }
 
-  function setVoice(label) {
-    document.getElementById('hud-voice').textContent = 'VOICE: ' + label;
-    document.getElementById('voice-mode-val').textContent = label;
-  }
-
-  function disconnectSession() {
-    postNative('disconnect');
+  function setVoice(shortLbl, fullLbl) {
+    document.getElementById('hud-voice-range').textContent = shortLbl;
+    document.getElementById('v-range').textContent = fullLbl;
   }
 
   window.addEventListener('message', (ev) => {
     const msg = ev.data || {};
     if (msg.type === 'initSession' && msg.config) {
-      const c = msg.config;
-      const srv = c.serverName || 'NEOCITY RP';
-      const chr = c.characterName || 'Warga Baru';
-      const relay = c.relay || 'Local / Standalone';
-      document.getElementById('load-server-name').textContent = srv;
-      document.getElementById('hud-city').textContent = srv;
-      document.getElementById('menu-title').textContent = srv + ' — MENU WARGA';
-      document.getElementById('menu-relay').textContent = 'Relay: ' + relay;
-      document.getElementById('hud-char').textContent = chr;
-      document.getElementById('stat-char').textContent = chr;
-      document.getElementById('stat-mods').textContent = String(c.scriptMods || 0);
-      document.getElementById('load-meta').textContent = 'Relay: ' + relay + ' | Character: ' + chr;
+      Object.assign(state, msg.config);
+      renderState();
+      syncServerApi();
     } else if (msg.type === 'toggleMenu') {
-      const menu = document.getElementById('rp-menu');
+      const m = document.getElementById('rp-menu');
       if (msg.open) {
         document.getElementById('loading-screen').classList.add('hidden');
-        menu.classList.add('open');
+        m.classList.add('open');
       } else {
-        menu.classList.remove('open');
+        m.classList.remove('open');
       }
     }
   });
 
+  renderState();
   postNative('getConfig');
 </script>
 </body>
