@@ -95,8 +95,14 @@ with zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6
         for fn in files:
             full = os.path.join(root, fn)
             rel = os.path.relpath(full, work).replace('\\', '/')
-            zf.write(full, rel)
-print(f'[zip] Wrote {out}')
+            zi = zipfile.ZipInfo(rel)
+            zi.create_system = 3  # Unix (required for iOS executable permissions)
+            is_exec = (rel == 'Payload/GTAV.app/GTA5') or rel.endswith('.dylib')
+            mode = 0o100755 if is_exec else 0o100644
+            zi.external_attr = (mode << 16)
+            with open(full, 'rb') as fp:
+                zf.writestr(zi, fp.read(), compress_type=zipfile.ZIP_DEFLATED)
+print(f'[zip] Wrote {out} with Unix +x permissions on GTA5 and Frameworks/*.dylib')
 "@
 
 Write-Host "[DONE] Unsigned IPA ready: $OutputIpa"

@@ -36,6 +36,7 @@ xcrun --sdk iphoneos clang++ \
   "${PROJECT_DIR}/src/CustomLauncher.mm"
 
 echo "[OK] Built ${DYLIB_OUT}"
+codesign --force --sign - "${DYLIB_OUT}"
 file "${DYLIB_OUT}"
 
 if [[ -z "${BASE_IPA}" ]]; then
@@ -71,6 +72,9 @@ python3 "${SCRIPT_DIR}/inject_dylib.py" "${APP_DIR}/GTA5" "@rpath/CustomLauncher
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${BUNDLE_ID}" "${APP_DIR}/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :UIFileSharingEnabled true" "${APP_DIR}/Info.plist" || true
 /usr/libexec/PlistBuddy -c "Set :LSSupportsOpeningDocumentsInPlace true" "${APP_DIR}/Info.plist" || true
+
+# Ensure Unix executable permissions on main binary and all dylibs
+chmod 755 "${APP_DIR}/GTA5" "${APP_DIR}/Frameworks/"*.dylib
 
 # Remove old signature so AltStore / SideStore / Sideloadly / TrollStore can cleanly sign
 rm -rf "${APP_DIR}/_CodeSignature"

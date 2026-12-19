@@ -11,6 +11,10 @@
 #import <objc/message.h>
 
 static IMP gOrigInitWithPlayHost = NULL;
+static IMP gOrigViewDidAppear = NULL;
+static const void *kGTAPlayBlockKey = &kGTAPlayBlockKey;
+static const void *kGTAHostVCKey = &kGTAHostVCKey;
+static const void *kGTACustomShownKey = &kGTACustomShownKey;
 
 typedef void (^GTAPlayBlock)(void);
 
@@ -912,6 +916,7 @@ typedef NS_ENUM(NSInteger, GTAPickerMode) {
     GTALaunchMode mode = (GTALaunchMode)self.modeControl.selectedSegmentIndex;
     BOOL attachNui = (mode == GTALaunchModeRoleplay && self.rpNuiOverlaySwitch.isOn);
     UIWindow *targetWindow = self.hostVC.view.window ?: self.view.window;
+    UIViewController *stockPresenter = self.presentingViewController;
 
     NSDictionary *rpConfig = @{
         @"serverName": self.rpServerNameField.text.length ? self.rpServerNameField.text : @"NEOCITY RP",
@@ -924,29 +929,29 @@ typedef NS_ENUM(NSInteger, GTAPickerMode) {
 
     GTAPlayBlock playBlock = self.onPlay;
     self.onPlay = nil;
-    [self dismissViewControllerAnimated:YES completion:^{
-        if (playBlock) {
-            playBlock();
-        }
-        if (attachNui && targetWindow) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                [[GTARoleplayOverlayManager shared] attachToWindow:targetWindow config:rpConfig];
-            });
+    // Dismiss custom launcher AND the underlying stock MPLauncherViewController cleanly before calling onPlay()
+    [self dismissViewControllerAnimated:NO completion:^{
+        void (^finishBoot)(void) = ^{
+            if (playBlock) {
+                playBlock();
+            }
+            if (attachNui && targetWindow) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [[GTARoleplayOverlayManager shared] attachToWindow:targetWindow config:rpConfig];
+                });
+            }
+        };
+        if (stockPresenter && stockPresenter.presentingViewController) {
+            [stockPresenter dismissViewControllerAnimated:NO completion:finishBoot];
+        } else {
+            finishBoot();
         }
     }];
 }
 
 - (void)openStockLauncherTapped {
-    if (!gOrigInitWithPlayHost) return;
-    Class cls = objc_getClass("MPLauncherViewController");
-    if (!cls) return;
-
-    GTAPlayBlock playBlock = self.onPlay;
-    UIViewController *host = self.hostVC;
-    id stockVC = ((id (*)(id, SEL, id, id))gOrigInitWithPlayHost)([cls alloc], sel_registerName("initWithPlay:host:"), playBlock, host);
-    if ([stockVC isKindOfClass:[UIViewController class]]) {
-        [self presentViewController:(UIViewController *)stockVC animated:YES completion:nil];
-    }
+    // Stock MPLauncherViewController is already safely underneath; simply dismiss our modal overlay
+    [self dismissViewControllerAnimated:YES completion:nil];
 }
 
 - (void)onQuit {
@@ -956,26 +961,60 @@ typedef NS_ENUM(NSInteger, GTAPickerMode) {
 
 @end
 
-#pragma mark - Runtime Hook Installation
+#pragma mark - Crash-Proof Runtime Hook Installation
 
 static id CustomInitWithPlayHost(id self, SEL _cmd, GTAPlayBlock onPlay, UIViewController *host) {
-    NSLog(@"[CustomLauncher] Intercepted -[MPLauncherViewController initWithPlay:host:] -> presenting GTACustomLauncherViewController");
-    return [[GTACustomLauncherViewController alloc] initWithPlay:onPlay host:host];
+    // Keep the genuine MPLauncherViewController instance intact so libgtacompat.dylib never crashes on ivars/selectors
+    id inst = ((id (*)(id, SEL, id, id))gOrigInitWithPlayHost)(self, _cmd, onPlay, host);
+    if (inst) {
+        objc_setAssociatedObject(inst, kGTAPlayBlockKey, [onPlay copy], OBJC_ASSOCIATION_COPY_NONATOMIC);
+        objc_setAssociatedObject(inst, kGTAHostVCKey, host, OBJC_ASSOCIATION_ASSIGN);
+        objc_setAssociatedObject(inst, kGTACustomShownKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return inst;
+}
+
+static void CustomLauncherViewDidAppear(id self, SEL _cmd, BOOL animated) {
+    if (gOrigViewDidAppear) {
+        ((void (*)(id, SEL, BOOL))gOrigViewDidAppear)(self, _cmd, animated);
+    }
+    NSNumber *alreadyShown = objc_getAssociatedObject(self, kGTACustomShownKey);
+    if (alreadyShown.boolValue) {
+        return;
+    }
+    objc_setAssociatedObject(self, kGTACustomShownKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    GTAPlayBlock playBlock = objc_getAssociatedObject(self, kGTAPlayBlockKey);
+    UIViewController *host = objc_getAssociatedObject(self, kGTAHostVCKey);
+    if (!playBlock || ![self isKindOfClass:[UIViewController class]]) {
+        return;
+    }
+
+    UIViewController *stockVC = (UIViewController *)self;
+    GTACustomLauncherViewController *customVC = [[GTACustomLauncherViewController alloc] initWithPlay:playBlock host:host];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!stockVC.presentedViewController) {
+            [stockVC presentViewController:customVC animated:NO completion:nil];
+        }
+    });
 }
 
 __attribute__((constructor))
 static void InstallCustomLauncherHook(void) {
     Class launcherCls = objc_getClass("MPLauncherViewController");
     if (!launcherCls) {
-        NSLog(@"[CustomLauncher] MPLauncherViewController not loaded yet; skipping direct swizzle.");
+        NSLog(@"[CustomLauncher] MPLauncherViewController not loaded yet.");
         return;
     }
-    SEL targetSel = sel_registerName("initWithPlay:host:");
-    Method m = class_getInstanceMethod(launcherCls, targetSel);
-    if (!m) {
-        NSLog(@"[CustomLauncher] Method initWithPlay:host: not found on MPLauncherViewController.");
-        return;
+    Method initM = class_getInstanceMethod(launcherCls, sel_registerName("initWithPlay:host:"));
+    if (initM) {
+        gOrigInitWithPlayHost = method_setImplementation(initM, (IMP)CustomInitWithPlayHost);
     }
-    gOrigInitWithPlayHost = method_setImplementation(m, (IMP)CustomInitWithPlayHost);
-    NSLog(@"[CustomLauncher] Successfully hooked -[MPLauncherViewController initWithPlay:host:]");
+    Method appearM = class_getInstanceMethod(launcherCls, sel_registerName("viewDidAppear:"));
+    if (appearM) {
+        gOrigViewDidAppear = method_setImplementation(appearM, (IMP)CustomLauncherViewDidAppear);
+    } else {
+        class_addMethod(launcherCls, sel_registerName("viewDidAppear:"), (IMP)CustomLauncherViewDidAppear, "v@:B");
+    }
+    NSLog(@"[CustomLauncher] Installed crash-proof hooks on MPLauncherViewController");
 }

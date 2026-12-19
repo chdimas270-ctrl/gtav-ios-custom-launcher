@@ -14,6 +14,7 @@ MH_MAGIC_64 = 0xFEEDFACF
 LC_LOAD_DYLIB = 0xC
 LC_LOAD_WEAK_DYLIB = 0x80000018
 LC_SEGMENT_64 = 0x19
+LC_CODE_SIGNATURE = 0x1D
 
 
 def align8(n: int) -> int:
@@ -34,9 +35,17 @@ def inject_dylib(binary_path: str, dylib_install_name: str, weak: bool = False, 
     off = 32
     first_sect_offset = len(data)
     existing_dylibs = []
+    kept_cmds = bytearray()
+    kept_count = 0
+    stripped_codesig = False
 
     for _ in range(ncmds):
         cmd, cmdsize = struct.unpack_from("<2I", data, off)
+        if cmd == LC_CODE_SIGNATURE:
+            # Strip stale LC_CODE_SIGNATURE so LC_LOAD_DYLIB is cleanly ordered and sideloaders re-sign cleanly
+            stripped_codesig = True
+            off += cmdsize
+            continue
         if cmd in (LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB):
             name_off = struct.unpack_from("<I", data, off + 8)[0]
             end = data.find(b"\x00", off + name_off, off + cmdsize)
@@ -46,50 +55,58 @@ def inject_dylib(binary_path: str, dylib_install_name: str, weak: bool = False, 
             nsects = struct.unpack_from("<I", data, off + 64)[0]
             soff = off + 72
             for _ in range(nsects):
-                # section_64: offset is at +48 (uint32)
                 sect_size, sect_offset = struct.unpack_from("<QI", data, soff + 40)
                 if sect_size > 0 and sect_offset > 0 and sect_offset < first_sect_offset:
                     first_sect_offset = sect_offset
                 soff += 80
+        kept_cmds.extend(data[off:off + cmdsize])
+        kept_count += 1
         off += cmdsize
 
-    if dylib_install_name in existing_dylibs:
+    if dylib_install_name in existing_dylibs and not stripped_codesig:
         print(f"[inject_dylib] Already present: {dylib_install_name} (no changes made)")
         return
 
-    name_bytes = dylib_install_name.encode("utf-8") + b"\x00"
-    new_cmdsize = align8(24 + len(name_bytes))
-    header_end = 32 + sizeofcmds
-    available_padding = first_sect_offset - header_end
+    new_cmds = bytearray(kept_cmds)
+    new_count = kept_count
+    if dylib_install_name not in existing_dylibs:
+        name_bytes = dylib_install_name.encode("utf-8") + b"\x00"
+        new_cmdsize = align8(24 + len(name_bytes))
+        cmd_id = LC_LOAD_WEAK_DYLIB if weak else LC_LOAD_DYLIB
+        cmd_payload = struct.pack(
+            "<6I",
+            cmd_id,
+            new_cmdsize,
+            24,          # lc_str offset
+            2,           # timestamp
+            0x00010000,  # current_version 1.0.0
+            0x00010000,  # compatibility_version 1.0.0
+        ) + name_bytes.ljust(new_cmdsize - 24, b"\x00")
+        new_cmds.extend(cmd_payload)
+        new_count += 1
 
-    if available_padding < new_cmdsize:
+    new_sizeofcmds = len(new_cmds)
+    available_space = first_sect_offset - 32
+    if new_sizeofcmds > available_space:
         raise RuntimeError(
-            f"Insufficient Mach-O header padding: need {new_cmdsize} bytes, "
-            f"only {available_padding} bytes available before first section at {hex(first_sect_offset)}."
+            f"Insufficient Mach-O header padding: need {new_sizeofcmds} bytes, "
+            f"only {available_space} bytes available before first section at {hex(first_sect_offset)}."
         )
-
-    cmd_id = LC_LOAD_WEAK_DYLIB if weak else LC_LOAD_DYLIB
-    cmd_payload = struct.pack(
-        "<6I",
-        cmd_id,
-        new_cmdsize,
-        24,          # lc_str offset
-        2,           # timestamp
-        0x00010000,  # current_version 1.0.0
-        0x00010000,  # compatibility_version 1.0.0
-    ) + name_bytes.ljust(new_cmdsize - 24, b"\x00")
 
     print(f"[inject_dylib] Target      : {binary_path}")
     print(f"[inject_dylib] Dylib       : {dylib_install_name} ({'weak' if weak else 'strong'})")
-    print(f"[inject_dylib] Header end  : {hex(header_end)} / first section: {hex(first_sect_offset)} (padding: {available_padding} B)")
-    print(f"[inject_dylib] New command : {new_cmdsize} B (ncmds {ncmds} -> {ncmds + 1})")
+    print(f"[inject_dylib] Stripped CS : {stripped_codesig}")
+    print(f"[inject_dylib] Commands    : {ncmds} -> {new_count} (sizeofcmds {sizeofcmds} -> {new_sizeofcmds}, max {available_space})")
 
     if dry_run:
         print("[inject_dylib] Dry run complete; file not modified.")
         return
 
-    data[header_end:header_end + new_cmdsize] = cmd_payload
-    struct.pack_into("<2I", data, 16, ncmds + 1, sizeofcmds + new_cmdsize)
+    # Write rebuilt load commands and zero-pad remainder up to old sizeofcmds
+    clear_end = max(32 + sizeofcmds, 32 + new_sizeofcmds)
+    data[32:clear_end] = b"\x00" * (clear_end - 32)
+    data[32:32 + new_sizeofcmds] = new_cmds
+    struct.pack_into("<2I", data, 16, new_count, new_sizeofcmds)
 
     with open(binary_path, "wb") as f:
         f.write(data)
