@@ -21,6 +21,10 @@ def align8(n: int) -> int:
     return (n + 7) & ~7
 
 
+def align16k(n: int) -> int:
+    return (n + 0x3FFF) & ~0x3FFF
+
+
 def inject_dylib(binary_path: str, dylib_install_name: str, weak: bool = False, dry_run: bool = False) -> None:
     with open(binary_path, "rb") as f:
         data = bytearray(f.read())
@@ -38,11 +42,14 @@ def inject_dylib(binary_path: str, dylib_install_name: str, weak: bool = False, 
     kept_cmds = bytearray()
     kept_count = 0
     stripped_codesig = False
+    codesig_dataoff = None
+    linkedit_cmd_pos_in_kept = None
+    linkedit_fileoff = None
 
     for _ in range(ncmds):
         cmd, cmdsize = struct.unpack_from("<2I", data, off)
         if cmd == LC_CODE_SIGNATURE:
-            # Strip stale LC_CODE_SIGNATURE so LC_LOAD_DYLIB is cleanly ordered and sideloaders re-sign cleanly
+            codesig_dataoff, _codesig_datasize = struct.unpack_from("<2I", data, off + 8)
             stripped_codesig = True
             off += cmdsize
             continue
@@ -52,6 +59,10 @@ def inject_dylib(binary_path: str, dylib_install_name: str, weak: bool = False, 
             name = data[off + name_off:end].decode("utf-8", "replace")
             existing_dylibs.append(name)
         elif cmd == LC_SEGMENT_64:
+            segname = data[off + 8:off + 24].split(b"\x00")[0].decode("ascii", "replace")
+            if segname == "__LINKEDIT":
+                linkedit_cmd_pos_in_kept = len(kept_cmds)
+                linkedit_fileoff = struct.unpack_from("<Q", data, off + 40)[0]
             nsects = struct.unpack_from("<I", data, off + 64)[0]
             soff = off + 72
             for _ in range(nsects):
@@ -66,6 +77,17 @@ def inject_dylib(binary_path: str, dylib_install_name: str, weak: bool = False, 
     if dylib_install_name in existing_dylibs and not stripped_codesig:
         print(f"[inject_dylib] Already present: {dylib_install_name} (no changes made)")
         return
+
+    # If we stripped LC_CODE_SIGNATURE, truncate the stale signature bytes at EOF and shrink __LINKEDIT
+    if stripped_codesig and codesig_dataoff is not None and codesig_dataoff < len(data):
+        if linkedit_cmd_pos_in_kept is not None and linkedit_fileoff is not None and codesig_dataoff >= linkedit_fileoff:
+            new_le_filesize = codesig_dataoff - linkedit_fileoff
+            new_le_vmsize = max(0x4000, align16k(new_le_filesize))
+            # segment_command_64: vmsize @ +32, filesize @ +48
+            struct.pack_into("<Q", kept_cmds, linkedit_cmd_pos_in_kept + 32, new_le_vmsize)
+            struct.pack_into("<Q", kept_cmds, linkedit_cmd_pos_in_kept + 48, new_le_filesize)
+        if not dry_run:
+            del data[codesig_dataoff:]
 
     new_cmds = bytearray(kept_cmds)
     new_count = kept_count
@@ -95,14 +117,13 @@ def inject_dylib(binary_path: str, dylib_install_name: str, weak: bool = False, 
 
     print(f"[inject_dylib] Target      : {binary_path}")
     print(f"[inject_dylib] Dylib       : {dylib_install_name} ({'weak' if weak else 'strong'})")
-    print(f"[inject_dylib] Stripped CS : {stripped_codesig}")
+    print(f"[inject_dylib] Stripped CS : {stripped_codesig} (truncated to {hex(codesig_dataoff) if codesig_dataoff else 'unchanged'})")
     print(f"[inject_dylib] Commands    : {ncmds} -> {new_count} (sizeofcmds {sizeofcmds} -> {new_sizeofcmds}, max {available_space})")
 
     if dry_run:
         print("[inject_dylib] Dry run complete; file not modified.")
         return
 
-    # Write rebuilt load commands and zero-pad remainder up to old sizeofcmds
     clear_end = max(32 + sizeofcmds, 32 + new_sizeofcmds)
     data[32:clear_end] = b"\x00" * (clear_end - 32)
     data[32:32 + new_sizeofcmds] = new_cmds

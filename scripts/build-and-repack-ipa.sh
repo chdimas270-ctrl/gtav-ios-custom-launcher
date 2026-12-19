@@ -76,8 +76,12 @@ python3 "${SCRIPT_DIR}/inject_dylib.py" "${APP_DIR}/GTA5" "@rpath/CustomLauncher
 # Ensure Unix executable permissions on main binary and all dylibs
 chmod 755 "${APP_DIR}/GTA5" "${APP_DIR}/Frameworks/"*.dylib
 
-# Remove old signature so AltStore / SideStore / Sideloadly / TrollStore can cleanly sign
+# Remove old bundle signature and ad-hoc sign patched binaries so __LINKEDIT & LC_CODE_SIGNATURE are 100% valid
 rm -rf "${APP_DIR}/_CodeSignature"
+codesign --force --sign - "${APP_DIR}/Frameworks/CustomLauncher.dylib"
+codesign --force --sign - "${APP_DIR}/GTA5"
+codesign --verify --strict "${APP_DIR}/GTA5"
+otool -L "${APP_DIR}/GTA5" | grep -E "CustomLauncher|libgtacompat"
 
 echo "[4/4] Packaging unsigned IPA -> ${OUT_IPA}"
 rm -f "${OUT_IPA}"

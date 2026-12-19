@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory=$true)]
     [string]$DylibPath,
 
-    [string]$BaseIpa = "J:\GTA 5 RP\GTA5_final_fix.ipa",
+    [string]$BaseIpa = "J:\GTA 5 RP\5IVEIND-RP-V1-c46c340-unsigned.ipa",
     [string]$OutputIpa = "J:\GTA 5 RP\ios-custom-launcher\build\CustomGTAV-Launcher-unsigned.ipa",
     [string]$AppName = "GTA V Custom",
     [string]$BundleId = "com.custom.gtav.launcher"
@@ -92,6 +92,11 @@ out = r'$OutputIpa'
 payload = os.path.join(work, 'Payload')
 with zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
     for root, dirs, files in os.walk(payload):
+        rel_dir = os.path.relpath(root, work).replace('\\', '/') + '/'
+        di = zipfile.ZipInfo(rel_dir)
+        di.create_system = 3
+        di.external_attr = (0o040755 << 16)
+        zf.writestr(di, b'')
         for fn in files:
             full = os.path.join(root, fn)
             rel = os.path.relpath(full, work).replace('\\', '/')
@@ -102,7 +107,7 @@ with zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6
             zi.external_attr = (mode << 16)
             with open(full, 'rb') as fp:
                 zf.writestr(zi, fp.read(), compress_type=zipfile.ZIP_DEFLATED)
-print(f'[zip] Wrote {out} with Unix +x permissions on GTA5 and Frameworks/*.dylib')
+print(f'[zip] Wrote {out} with Unix dirs + +x permissions on GTA5 and Frameworks/*.dylib')
 "@
 
 Write-Host "[DONE] Unsigned IPA ready: $OutputIpa"
